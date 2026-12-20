@@ -42,7 +42,7 @@ export function resolveCombat(fighters, events) {
       defender.applyCounterSuccess();
       attacker.applyHit(defender, { damage: 0, hitStunFrames: 0, knockback: 0 }, { fromCounter: true });
       attacker.kbVx = defender.facing * COUNTER_PUSHBACK * 0.28;
-      events.push({ type: "counter", fighter: defender });
+      events.push({ type: "counter", fighter: defender, attacker, defender, move });
       continue;
     }
 
@@ -50,7 +50,7 @@ export function resolveCombat(fighters, events) {
     if (guarding && front) {
       defender.applyGuardHit(move);
       attacker.kbVx = -attacker.facing * GUARD_PUSHBACK[move.id] * 0.28;
-      events.push({ type: "guard", move });
+      events.push({ type: "guard", move, attacker, defender });
       continue;
     }
 

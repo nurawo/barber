@@ -46,12 +46,21 @@ export class UI {
     bind("btn-mute-title", handlers.onMute);
     bind("btn-mute-pause", handlers.onMute);
     bind("btn-mute-game", handlers.onMute);
+    bind("btn-effects-title", handlers.onEffects);
+    bind("btn-effects-pause", handlers.onEffects);
   }
 
   updateMuteLabels(muted) {
     for (const id of ["btn-mute-title", "btn-mute-pause", "btn-mute-game"]) {
       const el = document.getElementById(id);
       if (el) el.textContent = muted ? "音: OFF" : "音: ON";
+    }
+  }
+
+  updateEffectsLabels(enabled) {
+    for (const id of ["btn-effects-title", "btn-effects-pause"]) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = enabled ? "演出: ON" : "演出: OFF";
     }
   }
 }

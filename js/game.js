@@ -7,6 +7,7 @@ import {
   INTRO_STEPS,
   END_STEPS,
   BODY_W,
+  GROUND_Y,
   ARENA_LEFT,
   ARENA_RIGHT,
 } from "./config.js";
@@ -30,6 +31,7 @@ export class Game {
     this.banner = null;
     this.bannerSteps = 0;
     this.debug = false;
+    this.effectsEnabled = storage.data.effects !== false; // 画面揺れ・点滅などの演出ON/OFF
 
     this.fighters = [
       new Fighter("P1", "player"),
@@ -64,6 +66,7 @@ export class Game {
     this.mode = "fight";
     this.paused = false;
     this.ui.hideAll();
+    this.renderer.clearEffects?.();
     this.setBanner("READY", 90, "#fff");
   }
 
@@ -159,10 +162,20 @@ export class Game {
       if (ev.type === "hitLight" || ev.type === "hitHeavy") {
         this.hitStop = Math.max(this.hitStop, ev.move.hitStopFrames);
         this.audio.play(ev.type);
+        const d = ev.defender;
+        d.flash = 6;
+        this.renderer.fxHit?.(d.x, GROUND_Y - 80, ev.move.damage, ev.type === "hitHeavy");
+        this.renderer.shake = Math.max(this.renderer.shake || 0, ev.type === "hitHeavy" ? 7 : 4);
       } else if (ev.type === "guard") {
         this.audio.play("guard");
+        const d = ev.defender;
+        this.renderer.fxGuard?.(d.x, GROUND_Y - 80);
+        this.renderer.shake = Math.max(this.renderer.shake || 0, 2);
       } else if (ev.type === "counter") {
         this.audio.play("counter");
+        const d = ev.defender;
+        this.renderer.fxCounter?.(d.x, GROUND_Y - 90);
+        this.renderer.shake = Math.max(this.renderer.shake || 0, 9);
       }
     }
 
@@ -174,6 +187,11 @@ export class Game {
     if (p1.hp <= 0 || p2.hp <= 0) {
       p1.state = p1.hp <= 0 ? State.KO : p1.state;
       p2.state = p2.hp <= 0 ? State.KO : p2.state;
+      const loser = p1.hp <= 0 && p2.hp <= 0
+        ? { x: (p1.x + p2.x) / 2 }
+        : (p1.hp <= 0 ? p1 : p2);
+      this.renderer.fxKO?.(loser.x, GROUND_Y - 70);
+      this.renderer.shake = Math.max(this.renderer.shake || 0, 10);
       if (p1.hp <= 0 && p2.hp <= 0) {
         p1.state = State.KO; p2.state = State.KO;
         this.audio.play("ko");

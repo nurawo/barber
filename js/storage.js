@@ -2,7 +2,7 @@
 const KEY = "bababa_save";
 const VERSION = 1;
 
-const DEFAULTS = { muted: false, playerWins: 0 };
+const DEFAULTS = { muted: false, playerWins: 0, effects: true };
 
 export class Storage {
   constructor() {

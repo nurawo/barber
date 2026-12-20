@@ -33,8 +33,16 @@ ui.bindButtons({
     const muted = audio.toggleMute();
     ui.updateMuteLabels(muted);
   },
+  onEffects: () => {
+    game.effectsEnabled = !game.effectsEnabled;
+    storage.data.effects = game.effectsEnabled;
+    storage.save();
+    ui.updateEffectsLabels(game.effectsEnabled);
+    audio.play("select");
+  },
 });
 ui.updateMuteLabels(audio.muted);
+ui.updateEffectsLabels(game.effectsEnabled);
 
 // デバッグ・動作確認用
 window.__BABABA__ = { game, ui, input, audio };

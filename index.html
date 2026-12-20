@@ -28,11 +28,15 @@
     <!-- タイトル -->
     <div id="screen-title" class="screen">
       <div class="panel">
-        <h1>ばばばーば・ばーばば</h1>
-        <p class="subtitle">Web版(試作)</p>
-        <button id="btn-start" class="menu-btn">対戦開始</button>
+        <div class="title-pole" aria-hidden="true"></div>
+        <h1>ばばばーば・<br>ばーばば</h1>
+        <p class="subtitle">商店街の床屋 武闘版</p>
+        <button id="btn-start" class="menu-btn primary">対戦開始</button>
         <button id="btn-help" class="menu-btn">操作説明</button>
-        <button id="btn-mute-title" class="menu-btn small-btn">音: ON</button>
+        <div class="menu-row">
+          <button id="btn-mute-title" class="menu-btn small-btn">音: ON</button>
+          <button id="btn-effects-title" class="menu-btn small-btn">演出: ON</button>
+        </div>
       </div>
     </div>
 
@@ -66,7 +70,10 @@
         <button id="btn-resume" class="menu-btn">再開</button>
         <button id="btn-rematch-pause" class="menu-btn">再戦</button>
         <button id="btn-title-pause" class="menu-btn">タイトルへ</button>
-        <button id="btn-mute-pause" class="menu-btn small-btn">音: ON</button>
+        <div class="menu-row">
+          <button id="btn-mute-pause" class="menu-btn small-btn">音: ON</button>
+          <button id="btn-effects-pause" class="menu-btn small-btn">演出: ON</button>
+        </div>
       </div>
     </div>
 
