@@ -203,5 +203,22 @@ function startAndSkipIntro(game) {
   check("残HP多い側が勝ち", game.pendingOutcome === "draw" || game.pendingOutcome === "win" || game.pendingOutcome === "lose");
 }
 
+// --- テスト8: 移動 ---
+{
+  console.log("テスト8: 左右移動");
+  const { game } = makeGame();
+  const [p1] = game.fighters;
+  startAndSkipIntro(game);
+  const x0 = p1.x;
+  game.input.poll = () => ({ move: 1, guard: false, edges: [] });
+  runSteps(game, 30);
+  check("右に移動した", p1.x > x0);
+  check("速度が妥当(30Fで約120px)", p1.x - x0 > 80 && p1.x - x0 < 160);
+  game.input.poll = () => ({ move: -1, guard: false, edges: [] });
+  const x1 = p1.x;
+  runSteps(game, 30);
+  check("左に移動した", p1.x < x1);
+}
+
 console.log(`\n結果: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

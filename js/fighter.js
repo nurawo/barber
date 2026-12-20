@@ -1,5 +1,6 @@
 import { MOVES } from "./data/moves.js";
 import {
+  STEP,
   BODY_W,
   BODY_H,
   GROUND_Y,
