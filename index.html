@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ばばばーば・ばーばば Web版</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" width="960" height="540"></canvas>
+
+    <!-- タッチ操作(スマホ向け) -->
+    <div id="touch-controls">
+      <div class="tc-left">
+        <button class="touch-btn" data-action="left">◀</button>
+        <button class="touch-btn" data-action="right">▶</button>
+      </div>
+      <div class="tc-right">
+        <button class="touch-btn small" data-action="light">弱</button>
+        <button class="touch-btn small" data-action="heavy">強</button>
+        <button class="touch-btn small" data-action="guard">守</button>
+        <button class="touch-btn small" data-action="counter">知</button>
+      </div>
+      <button id="btn-pause-touch" class="touch-btn tiny" data-action="pause">II</button>
+    </div>
+
+    <!-- タイトル -->
+    <div id="screen-title" class="screen">
+      <div class="panel">
+        <h1>ばばばーば・ばーばば</h1>
+        <p class="subtitle">Web版(試作)</p>
+        <button id="btn-start" class="menu-btn">対戦開始</button>
+        <button id="btn-help" class="menu-btn">操作説明</button>
+        <button id="btn-mute-title" class="menu-btn small-btn">音: ON</button>
+      </div>
+    </div>
+
+    <!-- 操作説明 -->
+    <div id="screen-help" class="screen">
+      <div class="panel wide">
+        <h2>操作説明</h2>
+        <table>
+          <tr><th>操作</th><th>PC</th><th>スマホ</th></tr>
+          <tr><td>左移動</td><td>A / ←</td><td>◀</td></tr>
+          <tr><td>右移動</td><td>D / →</td><td>▶</td></tr>
+          <tr><td>弱攻撃「肩こりほぐし」</td><td>J</td><td>弱</td></tr>
+          <tr><td>強攻撃「襟足そろえ」</td><td>K</td><td>強</td></tr>
+          <tr><td>ガード(押し続け)</td><td>L</td><td>守</td></tr>
+          <tr><td>知恵袋「動くと、ずれるよ」</td><td>I</td><td>知</td></tr>
+          <tr><td>一時停止</td><td>Esc</td><td>II</td></tr>
+        </table>
+        <ul>
+          <li>知恵袋は構えの直後12フレームだけ攻撃を受け流せます。空振りは長い隙があります。</li>
+          <li>ガードは正面の打撃を防ぎますが、ガード硬直中は動けません。</li>
+          <li>制限時間60秒。時間切れは残り体力が多い側の勝利です。</li>
+        </ul>
+        <button id="btn-help-back" class="menu-btn">戻る</button>
+      </div>
+    </div>
+
+    <!-- 一時停止 -->
+    <div id="screen-pause" class="screen">
+      <div class="panel">
+        <h2>一時停止</h2>
+        <button id="btn-resume" class="menu-btn">再開</button>
+        <button id="btn-rematch-pause" class="menu-btn">再戦</button>
+        <button id="btn-title-pause" class="menu-btn">タイトルへ</button>
+        <button id="btn-mute-pause" class="menu-btn small-btn">音: ON</button>
+      </div>
+    </div>
+
+    <!-- 結果 -->
+    <div id="screen-result" class="screen">
+      <div class="panel">
+        <h2 id="result-text">勝利!</h2>
+        <p id="result-sub"></p>
+        <button id="btn-rematch-result" class="menu-btn">再戦</button>
+        <button id="btn-title-result" class="menu-btn">タイトルへ</button>
+      </div>
+    </div>
+
+    <div id="rotate-notice">横向きにして遊んでください</div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
