@@ -36,6 +36,9 @@ ui.bindButtons({
 });
 ui.updateMuteLabels(audio.muted);
 
+// デバッグ・動作確認用
+window.__BABABA__ = { game, ui, input, audio };
+
 // タッチボタン割り当て
 for (const el of document.querySelectorAll(".touch-btn")) {
   input.bindTouchButton(el);
