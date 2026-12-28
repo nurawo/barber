@@ -1,6 +1,6 @@
 import { Fighter, State } from "./fighter.js";
-import { CPU } from "./cpu.js";
 import { resolveCombat } from "./combat.js";
+import { CHARS } from "./data/chars.js";
 import {
   STEP,
   FIGHT_TIME,
@@ -8,8 +8,13 @@ import {
   END_STEPS,
   BODY_W,
   GROUND_Y,
+  MOVE_SPEED,
   ARENA_LEFT,
   ARENA_RIGHT,
+  LAND_FRAMES,
+  STOP_FRAMES,
+  STOP_RECOVER,
+  AIRBORNE_SEPARATE_DIST,
 } from "./config.js";
 
 export class Game {
@@ -31,14 +36,22 @@ export class Game {
     this.banner = null;
     this.bannerSteps = 0;
     this.debug = false;
-    this.effectsEnabled = storage.data.effects !== false; // 画面揺れ・点滅などの演出ON/OFF
+    this.effectsEnabled = storage.data.effects !== false;
 
-    this.fighters = [
-      new Fighter("P1", "player"),
-      new Fighter("CPU", "cpu"),
-    ];
-    this.fighters[0].paletteKey = "player";
-    this.fighters[1].paletteKey = "cpu";
+    // 時止め(ときの知恵袋)
+    this.stopFrames = 0;
+    this.stopOwner = null;
+
+    // 台詞表示
+    this.msg = "";
+    this.msgT = 0;
+    this.flash = 0; // 金色フラッシュ(知恵袋成功時)
+
+    // キャラ選択
+    this.playerChar = storage.data.playerChar || "baba";
+    this.cpuChar = storage.data.cpuChar || "toki";
+
+    this.fighters = this.makeFighters();
 
     input.onPause = () => this.togglePause();
     input.onDebug = () => {
@@ -54,19 +67,62 @@ export class Game {
     });
   }
 
+  makeFighters() {
+    const p1 = new Fighter("P1", this.playerChar);
+    const p2 = new Fighter("CPU", this.cpuChar);
+    p1.paletteKey = "player";
+    p2.paletteKey = "cpu";
+    // タイトル画面のデモ配置
+    p1.x = ARENA_LEFT + 200;
+    p1.facing = 1;
+    p2.x = ARENA_RIGHT - 200;
+    p2.facing = -1;
+    return [p1, p2];
+  }
+
+  cycleChar(side) {
+    const ids = Object.keys(CHARS);
+    const cur = side === "player" ? this.playerChar : this.cpuChar;
+    const next = ids[(ids.indexOf(cur) + 1) % ids.length];
+    if (side === "player") this.playerChar = next;
+    else this.cpuChar = next;
+    this.storage.data.playerChar = this.playerChar;
+    this.storage.data.cpuChar = this.cpuChar;
+    this.storage.save();
+    // タイトル画面のデモ表示も新キャラに
+    this.fighters = this.makeFighters();
+    return next;
+  }
+
+  charLabel(side) {
+    const id = side === "player" ? this.playerChar : this.cpuChar;
+    return `${CHARS[id].name}(${CHARS[id].maxHp})`;
+  }
+
+  say(text, frames = 60) {
+    this.msg = text;
+    this.msgT = frames;
+  }
+
   startMatch() {
+    this.fighters = this.makeFighters();
     this.fighters[0].place(ARENA_LEFT + 160, 1);
     this.fighters[1].place(ARENA_RIGHT - 160, -1);
     this.cpu.reset();
     this.input.clearAll();
     this.timer = FIGHT_TIME;
     this.hitStop = 0;
+    this.stopFrames = 0;
+    this.stopOwner = null;
     this.endSteps = 0;
     this.introSteps = 0;
+    this.msgT = 0;
+    this.flash = 0;
     this.mode = "fight";
     this.paused = false;
     this.ui.hideAll();
     this.renderer.clearEffects?.();
+    this.audio.startBGM?.();
     this.setBanner("READY", 90, "#fff");
   }
 
@@ -78,6 +134,7 @@ export class Game {
   toTitle() {
     this.mode = "title";
     this.paused = false;
+    this.audio.stopBGM?.();
     this.ui.show("title");
   }
 
@@ -114,7 +171,7 @@ export class Game {
       this.step();
       steps++;
     }
-    if (steps === 5) this.acc = 0; // 追いつきすぎ防止
+    if (steps === 5) this.acc = 0;
   }
 
   step() {
@@ -123,6 +180,8 @@ export class Game {
       this.bannerSteps--;
       if (this.bannerSteps === 0) this.banner = null;
     }
+    if (this.msgT > 0) this.msgT--;
+    if (this.flash > 0) this.flash--;
 
     // ヒットストップ中は戦闘状態とタイマーを止める
     if (this.hitStop > 0) {
@@ -138,6 +197,12 @@ export class Game {
     }
 
     if (this.mode !== "fight") return;
+
+    // 時止め中: ownerだけが動ける
+    if (this.stopFrames > 0) {
+      this.stepStop();
+      return;
+    }
 
     if (this.introSteps < INTRO_STEPS) {
       this.introSteps++;
@@ -158,24 +223,31 @@ export class Game {
     // 接触解決(収集→適用)
     const events = [];
     resolveCombat(this.fighters, events);
+
+    // ときの時止め発動(被弾で構えが潰れた場合はcastTriggerが消えるので後に判定)
+    for (const f of this.fighters) {
+      if (f.castTrigger) this.activateStop(f);
+    }
     for (const ev of events) {
       if (ev.type === "hitLight" || ev.type === "hitHeavy") {
         this.hitStop = Math.max(this.hitStop, ev.move.hitStopFrames);
         this.audio.play(ev.type);
         const d = ev.defender;
         d.flash = 6;
-        this.renderer.fxHit?.(d.x, GROUND_Y - 80, ev.move.damage, ev.type === "hitHeavy");
+        this.renderer.fxHit?.(d.x, d.feetY - 80, ev.move.damage, ev.type === "hitHeavy");
         this.renderer.shake = Math.max(this.renderer.shake || 0, ev.type === "hitHeavy" ? 7 : 4);
       } else if (ev.type === "guard") {
         this.audio.play("guard");
         const d = ev.defender;
-        this.renderer.fxGuard?.(d.x, GROUND_Y - 80);
+        this.renderer.fxGuard?.(d.x, d.feetY - 80);
         this.renderer.shake = Math.max(this.renderer.shake || 0, 2);
       } else if (ev.type === "counter") {
         this.audio.play("counter");
         const d = ev.defender;
-        this.renderer.fxCounter?.(d.x, GROUND_Y - 90);
+        this.renderer.fxCounter?.(d.x, d.feetY - 90);
         this.renderer.shake = Math.max(this.renderer.shake || 0, 9);
+        this.say("お見通し！");
+        this.flash = 20;
       }
     }
 
@@ -192,8 +264,8 @@ export class Game {
         : (p1.hp <= 0 ? p1 : p2);
       this.renderer.fxKO?.(loser.x, GROUND_Y - 70);
       this.renderer.shake = Math.max(this.renderer.shake || 0, 10);
+      this.say("もう、うちといて", 90);
       if (p1.hp <= 0 && p2.hp <= 0) {
-        p1.state = State.KO; p2.state = State.KO;
         this.audio.play("ko");
         this.endMatch("draw");
       } else {
@@ -213,8 +285,48 @@ export class Game {
     }
   }
 
+  // 時止め発動: 相手を凍結し、ownerだけが移動できる
+  activateStop(owner) {
+    this.stopFrames = STOP_FRAMES;
+    this.stopOwner = owner;
+    owner.castTrigger = false;
+    this.say(owner.char.knowlName, 80);
+    this.audio.play("counter");
+    this.renderer.shake = Math.max(this.renderer.shake || 0, 6);
+  }
+
+  stepStop() {
+    const owner = this.stopOwner;
+    const other = this.fighters.find((f) => f !== owner);
+    this.stopFrames--;
+
+    // ownerは左右移動のみ可能(攻撃・知恵袋・ジャンプ不可)
+    const isP1 = owner === this.fighters[0];
+    const input = isP1 ? this.input.poll() : this.cpu.poll(owner, other);
+    // 凍結側の入力エッジは消費して破棄(時止め明けに溜めない)
+    if (isP1) this.cpu.poll(other, owner);
+    else this.input.poll();
+    owner.x += (input.move || 0) * MOVE_SPEED * STEP;
+    owner.facing = other.x >= owner.x ? 1 : -1;
+    owner.x = Math.max(ARENA_LEFT + BODY_W / 2, Math.min(ARENA_RIGHT - BODY_W / 2, owner.x));
+    owner.state = input.move ? State.WALK : State.IDLE;
+    owner.stateTimer = 0;
+
+    this.separate();
+
+    if (this.stopFrames <= 0) {
+      this.stopOwner = null;
+      owner.state = State.LAND;
+      owner.stateTimer = 0;
+      owner.stunFrames = STOP_RECOVER;
+      owner.vx = 0;
+    }
+  }
+
   separate() {
     const [a, b] = this.fighters;
+    // 高低差が大きい(空中)場合は身体判定をスキップ
+    if (Math.abs(a.y - b.y) > AIRBORNE_SEPARATE_DIST) return;
     const minDist = BODY_W;
     const dx = b.x - a.x;
     if (Math.abs(dx) < minDist && Math.abs(dx) > 0.001) {
@@ -244,7 +356,7 @@ export class Game {
 
   finishMatch() {
     this.ui.showResult(this.pendingOutcome, this.storage.data.playerWins);
-    this.mode = "title"; // 結果画面表示後はタイトル状態として扱う
+    this.mode = "title";
     this.ui.show("result");
   }
 }

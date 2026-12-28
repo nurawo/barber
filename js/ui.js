@@ -48,6 +48,15 @@ export class UI {
     bind("btn-mute-game", handlers.onMute);
     bind("btn-effects-title", handlers.onEffects);
     bind("btn-effects-pause", handlers.onEffects);
+    bind("btn-char-p", handlers.onCharP);
+    bind("btn-char-c", handlers.onCharC);
+  }
+
+  updateCharLabels(playerLabel, cpuLabel) {
+    const p = document.getElementById("btn-char-p");
+    const c = document.getElementById("btn-char-c");
+    if (p) p.textContent = `自分: ${playerLabel}`;
+    if (c) c.textContent = `CPU: ${cpuLabel}`;
   }
 
   updateMuteLabels(muted) {

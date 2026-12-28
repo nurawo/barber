@@ -253,7 +253,7 @@ html, body {
   right: 14px;
   bottom: 14px;
   display: grid;
-  grid-template-columns: repeat(2, 58px);
+  grid-template-columns: repeat(3, 58px);
   gap: 9px;
 }
 .touch-btn {

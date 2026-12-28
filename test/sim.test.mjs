@@ -51,8 +51,8 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト1: 弱攻撃の単発ヒット");
   const { game } = makeGame();
-  const [p1, p2] = game.fighters;
   startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
   p2.place(ARENA_RIGHT - 160, -1);
   // 距離を詰める: p1をp2の攻撃範囲内へ
   p1.x = p2.x - 120;
@@ -80,9 +80,8 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト2: エッジ入力のみで連発しない");
   const { game } = makeGame();
-  const [, p2] = game.fighters;
   startAndSkipIntro(game);
-  const [p1] = game.fighters;
+  const [p1, p2] = game.fighters;
   p1.x = p2.x - 120;
   let lightHeld = true; // 常にlightエッジを返し続ける異常系ではなく、
   // 実際のInputはエッジを1回だけ返す。ここでは「同じsnapを返し続ける」場合をテスト
@@ -97,8 +96,8 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト3: ガード成功");
   const { game } = makeGame();
-  const [p1, p2] = game.fighters;
   startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
   p2.x = p1.x + 120;
   p1.place(p1.x, 1);
   const hpBefore = p1.hp;
@@ -124,9 +123,10 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト4: 知恵袋カウンター");
   const { game } = makeGame();
-  const [p1, p2] = game.fighters;
   startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
   p2.x = p1.x + 120;
+  p1.gauge = 100; // 知恵袋ゲージを満タンに
   const hpBefore = p2.hp;
   let t = 0;
   game.input.poll = () => {
@@ -151,9 +151,10 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト5: 知恵袋失敗(受付外)");
   const { game } = makeGame();
-  const [p1, p2] = game.fighters;
   startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
   p2.x = p1.x + 120;
+  p1.gauge = 100;
   const hpBefore = p1.hp;
   let t = 0;
   game.input.poll = () => {
@@ -207,8 +208,8 @@ function startAndSkipIntro(game) {
 {
   console.log("テスト8: 左右移動");
   const { game } = makeGame();
-  const [p1] = game.fighters;
   startAndSkipIntro(game);
+  const [p1] = game.fighters;
   const x0 = p1.x;
   game.input.poll = () => ({ move: 1, guard: false, edges: [] });
   runSteps(game, 30);
@@ -218,6 +219,71 @@ function startAndSkipIntro(game) {
   const x1 = p1.x;
   runSteps(game, 30);
   check("左に移動した", p1.x < x1);
+}
+
+// --- テスト9: ジャンプと着地 ---
+{
+  console.log("テスト9: ジャンプ");
+  const { game } = makeGame();
+  startAndSkipIntro(game);
+  const [p1] = game.fighters;
+  let jumped = false, landed = false;
+  game.input.poll = () => {
+    if (!jumped) { jumped = true; return { move: 0, guard: false, edges: ["jump"] }; }
+    return { move: 0, guard: false, edges: [] };
+  };
+  for (let i = 0; i < 90; i++) {
+    game.step();
+    if (p1.y > 0) landed = true;
+    if (landed && p1.y === 0 && p1.state !== "jump") break;
+  }
+  check("ジャンプして高度が出た", landed);
+  check("着地して地面に戻った", p1.y === 0);
+}
+
+// --- テスト10: ときの時止め ---
+{
+  console.log("テスト10: ときの時止め");
+  const { game } = makeGame();
+  game.playerChar = "baba";
+  game.cpuChar = "toki";
+  startAndSkipIntro(game);
+  const [, cpu] = game.fighters;
+  cpu.gauge = 100;
+  cpu.x = game.fighters[0].x + 200;
+  // CPUポーリングを差し替えてcounterエッジを出す
+  let ct = 0;
+  game.cpu.poll = () => {
+    ct++;
+    if (ct === 5) return { move: 0, guard: false, edges: ["counter"] };
+    return { move: 0, guard: false, edges: [] };
+  };
+  runSteps(game, 40); // CAST 30F
+  check("時止めが発動した", game.stopFrames > 0);
+  const frozenX = game.fighters[0].x;
+  runSteps(game, 10);
+  check("相手は凍結", game.fighters[0].x === frozenX);
+  runSteps(game, 50);
+  check("時止め終了", game.stopFrames === 0);
+}
+
+// --- テスト11: ゲージが命中で溜まる ---
+{
+  console.log("テスト11: ゲージ増加");
+  const { game } = makeGame();
+  startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
+  p1.x = p2.x - 120;
+  const g1 = p1.gauge, g2 = p2.gauge;
+  let first = true;
+  game.input.poll = () => {
+    const e = first ? ["light"] : [];
+    first = false;
+    return { move: 0, guard: false, edges: e };
+  };
+  runSteps(game, 120);
+  check("攻撃側ゲージ増加", p1.gauge > g1);
+  check("防御側ゲージ増加", p2.gauge > g2);
 }
 
 console.log(`\n結果: ${passed} passed, ${failed} failed`);

@@ -55,6 +55,9 @@ export function resolveCombat(fighters, events) {
     }
 
     // 被弾(背後からの攻撃はガード不可、通常どおりヒット)
+    // 命中時は攻撃側・防御側ともダメージ分だけ知恵袋ゲージが溜まる
+    attacker.gainGauge(move.damage);
+    defender.gainGauge(move.damage);
     defender.applyHit(attacker, move);
     events.push({
       type: move.id === "heavy" || move.id === "counterStrike" ? "hitHeavy" : "hitLight",

@@ -4,6 +4,7 @@
 const KEYMAP = {
   KeyA: "left", ArrowLeft: "left",
   KeyD: "right", ArrowRight: "right",
+  KeyW: "jump", ArrowUp: "jump",
   KeyJ: "light",
   KeyK: "heavy",
   KeyL: "guard",
@@ -12,7 +13,7 @@ const KEYMAP = {
   KeyF: "debug",
 };
 
-const EDGE_ACTIONS = new Set(["light", "heavy", "counter", "pause", "debug"]);
+const EDGE_ACTIONS = new Set(["light", "heavy", "counter", "jump", "pause", "debug"]);
 
 export class Input {
   constructor() {
@@ -27,7 +28,7 @@ export class Input {
     window.addEventListener("keydown", (e) => {
       const action = KEYMAP[e.code];
       if (!action) return;
-      if (["ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "Space"].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.held.add(action);
       if (EDGE_ACTIONS.has(action)) this.edgeQueue.push(action);
@@ -80,7 +81,7 @@ export class Input {
     const snap = {
       move,
       guard: this.held.has("guard"),
-      edges: edges.filter((a) => a === "light" || a === "heavy" || a === "counter"),
+      edges: edges.filter((a) => a === "light" || a === "heavy" || a === "counter" || a === "jump"),
     };
     // UI系エッジはゲーム側で処理
     if (edges.includes("pause")) this.onPause && this.onPause();

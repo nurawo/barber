@@ -65,17 +65,33 @@ export class CPU {
     const dist = Math.abs(player.x - cpu.x);
     const inRange = dist < 130;
 
-    // 知恵袋: 低頻度。敵が攻撃モーション or 接近してきた時のみ
-    const enemyThreat = player.state === State.ATTACK || player.state === State.WALK;
-    if (cpu.state === State.IDLE && enemyThreat && Math.random() < 0.06 && dist < 160) {
-      this.pendingEdges.push("counter");
-      this.moveDir = 0;
+    // 知恵袋ゲージが満タンなら状況に応じて使用(低頻度の揺らぎあり)
+    if (cpu.canKnowL() && cpu.state === State.IDLE) {
+      const enemyThreat = player.state === State.ATTACK || player.state === State.COUNTER_STRIKE || player.state === State.CAST;
+      if ((enemyThreat && dist < 170 && Math.random() < 0.5) ||
+          (cpu.char.knowl === "stop" && dist > 140 && Math.random() < 0.4) ||
+          (!enemyThreat && dist < 120 && Math.random() < 0.15)) {
+        this.pendingEdges.push("counter");
+        this.moveDir = 0;
+        return;
+      }
+    }
+
+    // 空中の相手へjump迎撃 or 自分が空中なら空中攻撃
+    if (player.y > 30 && dist < 150 && cpu.y === 0 && Math.random() < 0.3) {
+      this.pendingEdges.push("jump");
+      this.moveDir = player.x > cpu.x ? 1 : -1;
+      return;
+    }
+    if (cpu.y > 20 && dist < 110 && Math.random() < 0.4) {
+      this.pendingEdges.push("light"); // JUMP中は空中攻撃になる
       return;
     }
 
     if (!inRange) {
-      // 遠い: 接近
+      // 遠い: 接近(ときどき跳ぶ)
       this.moveDir = player.x > cpu.x ? 1 : -1;
+      if (Math.random() < 0.08) this.pendingEdges.push("jump");
       return;
     }
 

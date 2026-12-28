@@ -19,6 +19,7 @@
       <div class="tc-right">
         <button class="touch-btn small" data-action="light">弱</button>
         <button class="touch-btn small" data-action="heavy">強</button>
+        <button class="touch-btn small" data-action="jump">跳</button>
         <button class="touch-btn small" data-action="guard">守</button>
         <button class="touch-btn small" data-action="counter">知</button>
       </div>
@@ -31,6 +32,10 @@
         <div class="title-pole" aria-hidden="true"></div>
         <h1>ばばばーば・<br>ばーばば</h1>
         <p class="subtitle">商店街の床屋 武闘版</p>
+        <div class="menu-row">
+          <button id="btn-char-p" class="menu-btn small-btn">自分: 馬場</button>
+          <button id="btn-char-c" class="menu-btn small-btn">CPU: とき</button>
+        </div>
         <button id="btn-start" class="menu-btn primary">対戦開始</button>
         <button id="btn-help" class="menu-btn">操作説明</button>
         <div class="menu-row">
@@ -48,14 +53,18 @@
           <tr><th>操作</th><th>PC</th><th>スマホ</th></tr>
           <tr><td>左移動</td><td>A / ←</td><td>◀</td></tr>
           <tr><td>右移動</td><td>D / →</td><td>▶</td></tr>
-          <tr><td>弱攻撃「肩こりほぐし」</td><td>J</td><td>弱</td></tr>
+          <tr><td>ジャンプ</td><td>W / ↑</td><td>跳</td></tr>
+          <tr><td>弱攻撃</td><td>J(空中で空中攻撃)</td><td>弱</td></tr>
           <tr><td>強攻撃「襟足そろえ」</td><td>K</td><td>強</td></tr>
           <tr><td>ガード(押し続け)</td><td>L</td><td>守</td></tr>
-          <tr><td>知恵袋「動くと、ずれるよ」</td><td>I</td><td>知</td></tr>
+          <tr><td>知恵袋(ゲージ満タン時)</td><td>I</td><td>知</td></tr>
           <tr><td>一時停止</td><td>Esc</td><td>II</td></tr>
         </table>
         <ul>
-          <li>知恵袋は構えの直後12フレームだけ攻撃を受け流せます。空振りは長い隙があります。</li>
+          <li>キャラ選択: 馬場は受け流しカウンター(体力75)、ときは時止め(体力100)。</li>
+          <li>知恵袋ゲージは攻撃・ガード・被弾で溜まります(最大100)。</li>
+          <li>馬場の知恵袋は構え直後12フレームだけ攻撃を受け流せます。空振りは長い隙があります。</li>
+          <li>ときの知恵袋は30フレームの構えの後、45フレーム間相手を時止めにし、自分だけ動けます。</li>
           <li>ガードは正面の打撃を防ぎますが、ガード硬直中は動けません。</li>
           <li>制限時間60秒。時間切れは残り体力が多い側の勝利です。</li>
         </ul>

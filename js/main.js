@@ -40,9 +40,22 @@ ui.bindButtons({
     ui.updateEffectsLabels(game.effectsEnabled);
     audio.play("select");
   },
+  onCharP: () => {
+    audio.ensure();
+    audio.play("select");
+    game.cycleChar("player");
+    ui.updateCharLabels(game.charLabel("player"), game.charLabel("cpu"));
+  },
+  onCharC: () => {
+    audio.ensure();
+    audio.play("select");
+    game.cycleChar("cpu");
+    ui.updateCharLabels(game.charLabel("player"), game.charLabel("cpu"));
+  },
 });
 ui.updateMuteLabels(audio.muted);
 ui.updateEffectsLabels(game.effectsEnabled);
+ui.updateCharLabels(game.charLabel("player"), game.charLabel("cpu"));
 
 // デバッグ・動作確認用
 window.__BABABA__ = { game, ui, input, audio };
