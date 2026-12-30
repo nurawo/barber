@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>ばばばーば・ばーばば 3D</title>
+  <meta name="claude:search" content="夕暮れの昭和風商店街で戦う、オリジナルの3D対戦格闘ゲーム。60才から100才までの5人のおばあちゃんから選び、CPUと2本先取で勝負する。1人6種の名前つきコンボ、空中コンボ、飛び道具、必殺技、練習用の道場があり、キーボードでもスマホでも遊べる。An original 3D browser fighting game.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+  <canvas id="game-canvas" aria-label="対戦画面"></canvas>
+
+  <div id="hud" aria-hidden="true">
+    <div class="side" id="hud-p1">
+      <img class="face" alt="">
+      <div class="bars">
+        <div class="label"><span class="name"></span><small class="age"></small><span class="pips"><b></b><b></b></span></div>
+        <div class="life"><i class="lag"></i><i class="hp"></i></div>
+        <div class="gauge"><i></i></div><span class="gauge-label"></span>
+      </div>
+    </div>
+    <div id="timer">60</div>
+    <div class="side" id="hud-p2">
+      <img class="face" alt="">
+      <div class="bars">
+        <div class="label"><span class="name"></span><small class="age"></small><span class="pips"><b></b><b></b></span></div>
+        <div class="life"><i class="lag"></i><i class="hp"></i></div>
+        <div class="gauge"><i></i></div><span class="gauge-label"></span>
+      </div>
+    </div>
+    <div class="combo" id="combo-p1"><strong>2</strong>連続</div>
+    <div class="combo" id="combo-p2"><strong>2</strong>連続</div>
+    <div id="stopwrap"><div id="stopbar"><i></i><span id="stoplabel"></span></div></div>
+  </div>
+
+  <div id="namecard" aria-hidden="true"><p id="nc-title"></p><h2 id="nc-name"></h2><p id="nc-quote"></p></div>
+  <div id="cutin" aria-hidden="true"><img id="cutin-img" alt=""><span id="cutin-text"></span></div>
+  <div id="named" role="status"></div>
+  <div id="dojo"><p>コンボ道場</p><ul class="moves"></ul></div>
+  <div id="banner" role="status"></div>
+  <div id="ko" role="status"></div>
+
+  <div id="touch-controls">
+    <div class="move-pad" role="group" aria-label="移動"><span>◀</span><span>▶</span></div>
+    <div class="tc-right">
+      <button class="touch-btn heavy" data-action="heavy">強</button>
+      <button class="touch-btn special" data-action="special">技</button>
+      <button class="touch-btn know" data-action="counter">知恵</button>
+      <button class="touch-btn light" data-action="light">弱</button>
+      <button class="touch-btn" data-action="jump">跳</button>
+      <button class="touch-btn" data-action="guard">守</button>
+    </div>
+  </div>
+  <button id="btn-pause-touch" aria-label="一時停止">II</button>
+
+  <main id="screen-title" class="screen">
+    <div class="title-box">
+      <h1><span>ばばばーば</span><span>ばーばば</span></h1>
+      <p class="subtitle">夕暮れ商店街、三本勝負。</p>
+      <p class="who">あなた <b id="who-player"></b></p>
+      <div class="roster" id="roster-player" role="group" aria-label="自分のキャラ"></div>
+      <p class="who">相手 <b id="who-cpu"></b></p>
+      <div class="roster" id="roster-cpu" role="group" aria-label="相手のキャラ"></div>
+      <button id="btn-start" class="btn primary">対戦開始</button>
+      <div class="row">
+        <button id="btn-dojo" class="btn">道場で練習</button>
+        <button id="btn-level" class="btn">CPU: ふつう</button>
+      </div>
+      <div class="row three">
+        <button id="btn-help" class="btn quiet">遊び方</button>
+        <button id="btn-mute-title" class="btn quiet">音: ON</button>
+        <button id="btn-effects-title" class="btn quiet">演出: ON</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="screen-help" class="screen">
+    <div class="panel wide">
+      <h2>遊び方</h2>
+      <table>
+        <tr><th>動き</th><th>キー</th><th>スマホ</th></tr>
+        <tr><td>移動</td><td>A D / ← →</td><td>◀ ▶</td></tr>
+        <tr><td>ダッシュ</td><td>同じ方向を2回 / Shift</td><td>2回押し</td></tr>
+        <tr><td>ジャンプ</td><td>W / ↑</td><td>跳</td></tr>
+        <tr><td>弱(空中でも)</td><td>J</td><td>弱</td></tr>
+        <tr><td>強(空中では叩き落とし)</td><td>K</td><td>強</td></tr>
+        <tr><td>突進技</td><td>相手側へ押しながら K</td><td>前+強</td></tr>
+        <tr><td>打ち上げ技</td><td>反対側へ押しながら K</td><td>後+強</td></tr>
+        <tr><td>得意技(飛び道具)</td><td>U</td><td>技</td></tr>
+        <tr><td>ガード(押し続け)</td><td>L</td><td>守</td></tr>
+        <tr><td>知恵袋(ゲージ満タン)</td><td>I</td><td>知恵</td></tr>
+        <tr><td>一時停止</td><td>Esc</td><td>II</td></tr>
+      </table>
+      <ul>
+        <li><b>コンボ</b>: 当てたら続けて押します。各キャラに名前つきコンボが6つあり、「道場で練習」と一時停止画面で確認できます。</li>
+        <li><b>空中コンボ</b>: 後+強で打ち上げ、当たったらすぐ跳。相手を追うので、弱 → 弱 → 強で叩き落とします。</li>
+        <li><b>知恵袋でつなぐ</b>: ゲージ満タンなら、強や締めの技が当たった直後に知恵袋へつながります。</li>
+        <li><b>知恵袋</b>: あけみは連打、ときは時止め、馬場は受け流し、はちは殴られても止まらない地響き、つるは背後へ瞬間移動。</li>
+        <li>制限時間60秒、2本先取。時間切れは残り体力の多い方が勝ちです。</li>
+      </ul>
+      <button id="btn-help-back" class="btn primary">戻る</button>
+    </div>
+  </div>
+
+  <div id="screen-pause" class="screen">
+    <div class="panel">
+      <h2>一時停止</h2>
+      <ul class="moves" id="pause-moves"></ul>
+      <button id="btn-resume" class="btn primary">再開</button>
+      <button id="btn-rematch-pause" class="btn">最初からやり直す</button>
+      <button id="btn-title-pause" class="btn">タイトルへ</button>
+      <div class="row">
+        <button id="btn-mute-pause" class="btn quiet">音: ON</button>
+        <button id="btn-effects-pause" class="btn quiet">演出: ON</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-result" class="screen">
+    <div class="result-box">
+      <h2 id="result-text">勝利</h2>
+      <p id="result-quote"></p>
+      <p id="result-sub"></p>
+      <div class="row">
+        <button id="btn-rematch-result" class="btn primary">再戦</button>
+        <button id="btn-title-result" class="btn">タイトルへ</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading"><div><p class="lt">ばばばーば・ばーばば</p><div class="track"><i id="load-bar"></i></div><p id="load-text">準備中</p></div></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
