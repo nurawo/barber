@@ -1,3 +1,4 @@
+import { PROJECTILES } from "./data/moves.js";
 import { State } from "./fighter.js";
 import { LEVELS, CPU_MIN_INTERVAL, CPU_MAX_INTERVAL, CPU_REACT_DELAY_MIN, CPU_REACT_DELAY_MAX } from "./config.js";
 
@@ -45,7 +46,9 @@ export class CPU {
     this.dir = 0;
 
     // 敵の攻撃動作を認識 → 一定確率でガード(判断遅延あり)
-    const enemyAttacking = player.state === State.ATTACK || player.state === State.COUNTER_STRIKE;
+    // 新聞紙で目の前が見えない間は反応できない
+    const blind = cpu.status?.kind === "blind";
+    const enemyAttacking = !blind && player.state === State.ATTACK || player.state === State.COUNTER_STRIKE;
     if (enemyAttacking && !this.reactArmed && Math.abs(player.x - cpu.x) < 220) {
       if (Math.random() < this.level.guard) {
         this.reactArmed = true;
@@ -144,7 +147,9 @@ export class CPU {
       return;
     }
 
-    if (dist > 210 && cpu.cooldown === 0 && Math.random() < 0.28 * this.level.attack) {
+    if (cpu.status?.kind === "blind" && Math.random() < 0.7) { this.moveDir = 0; return; }
+    const shot = PROJECTILES[cpu.char.special];
+    if (dist > shot.min && dist < shot.max && cpu.cooldown === 0 && Math.random() < 0.28 * this.level.attack) {
       this.pendingEdges.push("special");
       return;
     }

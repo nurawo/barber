@@ -6,7 +6,7 @@ const GROUPS = { light: 3, mid: 2, heavy: 3, cut: 2, swing: 3, swingH: 2, guard:
 const FLAVOR = { akemi: "pan", toki: "cloth", baba: "snip", hachi: "veg", tsuru: "stick" };
 // 声の高さ(年を取るほど低くかすれる)
 const VOICE = { akemi: 1.12, toki: 1, baba: 0.92, hachi: 0.8, tsuru: 1.3 };
-const SAMPLES = [...Object.entries(GROUPS).flatMap(([k, n]) => Array.from({ length: n }, (_, i) => k + i)), ..."blade parry bigsnip scissorshot yarnshot timestop resume burst ko dash jump land fall taiko begin timeup select bd sd tk hy boing bonk whirl launch slam quake vanish soulshot trayshot daikonshot super named step_up".split(" ")];
+const SAMPLES = [...Object.entries(GROUPS).flatMap(([k, n]) => Array.from({ length: n }, (_, i) => k + i)), ..."blade parry bigsnip timestop resume burst ko dash jump land fall taiko begin timeup select bd sd tk hy boing bonk whirl launch slam quake vanish umeshot shiitakeshot teashot beanshot papershot leaves patter tick slip net super named step_up".split(" ")];
 
 const hz = (n) => 440 * 2 ** ((n - 69) / 12);
 
@@ -132,11 +132,14 @@ export class AudioSys {
   }
 
   // 命中。土台の打撃+得物の音+(大技なら)相手の声。続けて当てるほど音程が上がる
-  impact(id, who, { combo = 1, pan = 0, type = "", foe = "", last = false, tick = false } = {}) {
+  impact(id, who, { combo = 1, pan = 0, type = "", foe = "", last = false, tick = false, kind = "" } = {}) {
     const up = 1 + Math.min(8, Math.max(0, combo - 1)) * 0.035, at = { pan };
     const armed = !["palm", "palmR", "kickF", "roundhouse", "airkick", "kickUp", "tackle", "headbutt", "hip"].includes(type);
     const flavor = (v) => { if (armed || who === "toki") this.hit(FLAVOR[who], { v, rate: up, ...at }); };
     const cry = (p, v = 0.5) => { if (Math.random() < p) this.hit("gasp", { v, rate: VOICE[foe] || 1, vary: 0.07, ...at }); };
+    if (id === "slip") { this.hit("slip", { v: 1, ...at }); cry(1, 0.55); return; }
+    if (id === "projectile") { const n = { ume: "umeshot", shiitake: "shiitakeshot", chagara: "leaves", mame: "patter", shinbun: "papershot" }[kind]; if (n) this.hit(n, { v: kind === "mame" ? 0.6 : 0.8, rate: 1.15 * up, ...at }); this.hit(kind === "mame" || kind === "chagara" ? "light" : "mid", { v: kind === "mame" ? 0.4 : 0.8, rate: up, ...at }); return; }
+    if (type === "pinch") { this.hit("tick", { v: 0.95, ...at }); this.hit("light", { v: 0.45, rate: 1.3, ...at }); return; }
     if (type === "hip") this.hit("boing", { v: 0.95, ...at });
     if (type === "headbutt") this.hit("bonk", { v: 1, ...at });
     if (id === "counterStrike") { this.hit("bigsnip", { v: 1.2, vary: 0 }); this.duck(0.1, 0.5, 0.5); this.cheer(0.8); cry(1, 0.6); return; }
@@ -166,9 +169,14 @@ export class AudioSys {
   s_super() { this.hit("super", { v: 1.05, vary: 0 }); this.duck(0.15, 0.7, 0.4); }
   s_named() { this.hit("named", { v: 0.95, vary: 0 }); }
   s_vanish() { this.hit("vanish", { v: 0.8 }); }
-  s_soul() { this.hit("soulshot", { v: 0.8 }); }
-  s_tray() { this.hit("trayshot", { v: 0.85 }); }
-  s_daikon() { this.hit("daikonshot", { v: 0.85 }); }
+  s_ume() { this.hit("umeshot", { v: 0.7 }); }
+  s_shiitake() { this.hit("shiitakeshot", { v: 0.75 }); }
+  s_chagara() { this.hit("teashot", { v: 0.85 }); }
+  s_mame() { this.hit("beanshot", { v: 0.9 }); }
+  s_shinbun() { this.hit("papershot", { v: 0.8 }); }
+  s_leaves() { this.hit("leaves", { v: 0.7 }); }
+  s_patter() { this.hit("patter", { v: 0.4 }); }
+  s_net() { this.hit("net", { v: 0.6 }); }
   s_step_up() { this.hit("step_up", { v: 0.8, vary: 0 }); }
   laugh(who) { this.hit("laugh", { v: 0.8, rate: VOICE[who] || 1, vary: 0.03 }); }
   s_guard() { this.hit("guard", { v: 0.8 }); }
@@ -186,8 +194,6 @@ export class AudioSys {
   s_land() { this.hit("land", { v: 0.6 }); }
   s_fall() { this.hit("fall", { v: 1 }); }
   s_step() { this.hit("step", { v: 0.32, vary: 0.1 }); }
-  s_scissors() { this.hit("scissorshot", { v: 0.85 }); }
-  s_yarn() { this.hit("yarnshot", { v: 0.85 }); }
 
   // BGM: このゲーム用の曲。都節の旋律を三味線風に、太鼓とベースで支える
   startBGM() {

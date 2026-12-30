@@ -82,6 +82,8 @@ export class HUD {
     this.set("stopOn", st, (v) => $("stopbar").classList.toggle("on", v));
     if (st) $("stopbar").firstElementChild.style.transform = `scaleX(${game.stopFrames / STOP_FRAMES})`;
     this.set("stopTxt", st ? game.stopHits : -1, (n) => { $("stoplabel").textContent = n > 0 ? `${n}発 預かり中` : "時、寝かせ中"; });
+    // 新聞紙で目の前がふさがる
+    this.set("blind", game.mode === "fight" && game.fighters[0].status?.kind === "blind", (v) => $("paper").classList.toggle("on", v));
     // 名前つきコンボ成立
     const nm = game.named && game.stepCount - game.named.at < 85 ? game.named : null;
     this.set("named", nm, (n) => { const e = $("named"); e.classList.toggle("on", !!n); if (n) { e.style.setProperty("--ac", game.fighters[n.side].char.accent); e.classList.toggle("right", n.side === 1); e.textContent = n.name; } });

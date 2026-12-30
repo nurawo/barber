@@ -80,7 +80,7 @@ export class UI {
     for (const [side, id] of [["player", p], ["cpu", c]]) {
       for (const x of this.chips[side]) { x.b.classList.toggle("on", x.id === id); x.b.setAttribute("aria-pressed", x.id === id); }
       const i = CHARS[id];
-      document.getElementById(`who-${side}`).textContent = `${i.name}(${i.age}) ${i.style}`;
+      document.getElementById(`who-${side}`).textContent = `${i.name}(${i.age}) ${i.wisdom}`;
     }
   }
 

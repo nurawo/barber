@@ -2,6 +2,7 @@
 // 構え・歩きなどは目標ポーズをばねで追う。
 // 座標はキャラのルート空間(前=+Z、左手=+X、単位m)。右向きのとき -X 側がカメラ。
 import { State } from "../fighter.js";
+import { RUSH_BEATS } from "../data/moves.js";
 import { CAST_FRAMES, DASH_FRAMES, BACKDASH_FRAMES } from "../config.js";
 
 const base = {
@@ -207,17 +208,42 @@ const brawl = (I) => {
       [S, q({ hip: [0, 0.92, 0.1], hr: [0.6, 0, 0], sp: [0.6, 0, 0], hd: [-0.6, 0, 0], hL: [0.08, 1.0, 0.98], hR: [-0.08, 1.0, 1.02], eL: [1, 0, 0], eR: [-1, 0, 0], fL: [0.14, 0.6, 0.3, 0, 0.6], fR: [-0.14, 0.56, 0.1, 0, 0.8] }), "in"],
       [S + 5, q({ hip: [0, 0.9, 0.12], hr: [0.8, 0, 0], sp: [0.75, 0, 0], hd: [-0.7, 0, 0], hL: [0.1, 0.52, 0.72], hR: [-0.1, 0.5, 0.74], eL: [1, 0, 0], eR: [-1, 0, 0], wR: [0, -0.3, 0], fL: [0.14, 0.6, 0.3, 0, 0.6], fR: [-0.14, 0.56, 0.1, 0, 0.8] }), "out"],
       [N, q({ hip: [0, 0.92, 0], fL: [0.12, 0.1, 0.2, 0, 0], fR: [-0.12, 0.18, -0.16, -0.5, 0.5] }), "io"]]),
+    // 菜箸でつまんで、小さく弾く
+    pinch: atk("pinch", (S, E, N) => [
+      [0, I], [S * 0.5, q({ hip: [0, hy, 0.02], hr: [0, -0.5, 0], sp: [0.1, 0.05, 0], hd: [0.05, 0.4, 0], hL: [0.12, 1.42, 0.5], eL: [1, -0.3, -0.3], wL: [0, 0, 0.5] }), "out"],
+      [S, q({ hip: [0, hy - 0.02, 0.2], hr: [0, -1.0, 0], sp: [0.12, -0.3, 0], hd: [0.05, 1.1, 0], hL: [-0.02, 1.4, 1.16], eL: [1, -0.2, 0], wL: [0, 0, -0.3], fL: [0.1, 0, 0.44, 0, 0] }), "in"],
+      [E + 3, q({ hip: [0, hy - 0.01, 0.2], hr: [0, -0.9, 0], sp: [0.06, -0.25, 0], hd: [0, 1.0, 0], hL: [0.1, 1.62, 1.0], eL: [1, -0.2, 0], wL: [0, 0, 0.7], fL: [0.1, 0, 0.44, 0, 0] }), "out"],
+      [N, I, "io"]]),
+    // 漬物石を抱えてじわじわ迫り、押しつける
+    stone: atk("stone", (S, E, N) => {
+      const hold = (z, st, y = 0.92) => q({ hip: [st * 0.04, hy - 0.13, z], hr: [0.12, st * 0.16 - 0.15, st * 0.07], sp: [-0.16, 0, -st * 0.06], hd: [0.08, 0.15, 0], hL: [0.17, y, 0.44 + z], hR: [-0.17, y, 0.44 + z], eL: [1, -0.3, -0.5], eR: [-1, -0.3, -0.5], fL: [0.15, st < 0 ? 0.12 : 0, st * 0.24 + 0.05, 0.1, 0], fR: [-0.15, st > 0 ? 0.12 : 0, -st * 0.24 + 0.05, -0.3, 0] });
+      return [[0, I], [S * 0.16, hold(0, 1)], [S * 0.38, hold(0.02, -1), "io"], [S * 0.6, hold(0.04, 1), "io"], [S * 0.84, hold(-0.06, -1, 0.98), "io"],
+        [S, q({ hip: [0, hy - 0.16, 0.4], hr: [0.35, 0, 0], sp: [0.35, 0, 0], hd: [-0.3, 0, 0], hL: [0.17, 1.02, 1.08], hR: [-0.17, 1.02, 1.08], eL: [1, 0, 0], eR: [-1, 0, 0], fL: [0.15, 0, 0.66, 0, 0], fR: [-0.16, 0.05, -0.24, -0.3, 0.8] }), "in"],
+        [E + 5, q({ hip: [0, hy - 0.2, 0.42], hr: [0.4, 0, 0], sp: [0.45, 0, 0], hd: [-0.3, 0, 0], hL: [0.17, 0.9, 1.02], hR: [-0.17, 0.9, 1.02], eL: [1, 0, 0], eR: [-1, 0, 0], fL: [0.15, 0, 0.66, 0, 0], fR: [-0.16, 0.05, -0.22, -0.3, 0.8] }), "out"], [N, I, "io"]];
+    }),
+    // かぼちゃを抱え、よいしょと頭上まで持ち上げる
+    lift: atk("lift", (S, E, N) => [
+      [0, I], [S * 0.62, q({ hip: [0, hy - 0.36, 0.06], hr: [0.45, 0, 0], sp: [0.55, 0, 0], hd: [-0.5, 0, 0], hL: [0.21, 0.38, 0.62], hR: [-0.21, 0.38, 0.62], eL: [1, 0.2, 0], eR: [-1, 0.2, 0], fL: [0.26, 0, 0.3, 0.3, 0], fR: [-0.26, 0, -0.04, -0.5, 0] }), "out"],
+      [S, q({ hip: [0, hy - 0.02, 0.24], hr: [-0.05, 0, 0], sp: [-0.1, 0, 0], hd: [-0.25, 0, 0], hL: [0.2, 1.5, 0.8], hR: [-0.2, 1.5, 0.8], eL: [1, -0.2, 0], eR: [-1, -0.2, 0], fL: [0.24, 0, 0.36, 0.3, 0], fR: [-0.24, 0, 0.0, -0.5, 0.2] }), "in"],
+      [E + 2, q({ hip: [0, hy + 0.06, 0.18], hr: [-0.2, 0, 0], sp: [-0.35, 0, 0], hd: [-0.3, 0, 0], hL: [0.19, 2.02, 0.2], hR: [-0.19, 2.02, 0.2], eL: [1, 0, 0], eR: [-1, 0, 0], fL: [0.24, 0, 0.32, 0.3, 0.2], fR: [-0.24, 0, 0, -0.5, 0.2] }), "out"],
+      [E + 13, q({ hip: [0, hy + 0.02, 0.14], hr: [-0.12, 0, 0], sp: [-0.25, 0, 0], hL: [0.2, 1.9, 0.2], hR: [-0.2, 1.9, 0.2], eL: [1, 0, 0], eR: [-1, 0, 0], fL: [0.24, 0, 0.3, 0.3, 0], fR: [-0.24, 0, 0, -0.5, 0] }), "io"], [N, I, "io"]]),
+    // 燕のように両腕を引いて地面すれすれを滑る
+    slide: atk("slide", (S, E, N) => {
+      const fly = (y, z) => q({ hip: [0, y, z], hr: [1.3, 0, 0], sp: [-0.25, 0, 0], hd: [-0.95, 0, 0], hL: [0.72, y * 0.9 + 0.16, 0.06 + z], hR: [-0.72, y * 0.9 + 0.16, 0.06 + z], eL: [0.4, 1, 0], eR: [-0.4, 1, 0], wR: [0, 0, 0], fL: [0.09, y * 0.9 + 0.02, z - 0.84, 0, 1.5], fR: [-0.09, y * 0.9 + 0.1, z - 0.8, 0, 1.5] });
+      return [[0, I], [S * 0.4, q({ hip: [0, hy - 0.4, -0.05], hr: [0.4, 0, 0], sp: [0.2, 0, 0], hd: [-0.3, 0, 0], hL: [0.4, 0.6, -0.3], hR: [-0.4, 0.6, -0.3], fL: [0.12, 0, 0.3, 0, 0], fR: [-0.14, 0.05, -0.36, 0, 1.0] }), "out"], [S * 0.75, fly(0.36, 0.3), "in"], [E, fly(0.3, 0.42), "lin"],
+        [E + 9, q({ hip: [0, hy - 0.42, 0.12], hr: [0.35, -0.3, 0], sp: [0.3, 0, 0], hd: [-0.3, 0.3, 0], hL: [0.24, 0.3, 0.5], hR: [-0.4, 0.6, -0.1], fL: [0.12, 0, 0.36, 0, 0], fR: [-0.14, 0.05, -0.32, 0, 1.0] }), "io"], [N, I, "io"]];
+    }),
     // 左右の連打。当たるコマに合わせて交互に伸ばす
     flurry: atk("flurry", (S, E, N) => {
       const keys = [[0, I], [S * 0.6, q({ hip: [0, hy - 0.1, -0.1], hr: [0, -1.3, 0], hd: [0, 1.4, 0], hR: [-0.4, 1.1, -0.3] }), "out"]];
       for (let k = 0; k < 8; k++) {
-        const right = k % 2 === 0, h = 1.22 + ((k * 7) % 5) * 0.07, f = S + k * 5, tw = right ? 0.45 : -1.25;
+        const right = k % 2 === 0, h = 1.22 + ((k * 7) % 5) * 0.07, f = S + RUSH_BEATS[k], tw = right ? 0.45 : -1.25;
         keys.push([f, q({ hip: [0, hy - 0.08, 0.3 + k * 0.012], hr: [0.1, tw * 0.7, 0], sp: [0.14, tw * 0.5, 0], hd: [-0.08, -tw * 1.1, 0], hR: right ? [-0.05, h, 1.3] : [-0.34, 1.12, 0.12], hL: right ? [0.32, 1.12, 0.08] : [0.04, h, 1.28], eR: [-1, -0.2, 0], eL: [1, -0.2, 0], fL: [0.12, 0, 0.6, 0, 0], fR: [-0.14, 0.04, -0.16, -0.6, 0.7] }), "in"]);
         if (k < 7) keys.push([f + 2, { ...keys[keys.length - 1][1], hip: [0, hy - 0.06, 0.33 + k * 0.012] }, "lin"]);
       }
       // 締めはお盆のかち上げ
-      keys.push([S + 39, q({ hip: [0, hy - 0.22, 0.32], hr: [0.1, -1.2, 0], sp: [0.3, -0.4, 0], hd: [0, 1.3, 0], hR: [-0.32, 0.72, -0.1], hL: [0.1, 1.2, 0.4], fL: [0.12, 0, 0.6, 0, 0] }), "io"]);
-      keys.push([S + 42, q({ hip: [0, hy + 0.05, 0.42], hr: [-0.2, 0.5, 0], sp: [-0.2, 0.5, 0], hd: [0, -0.6, 0], hR: [-0.04, 1.7, 0.86], eR: [-1, 0, 0], hL: [0.44, 1.0, -0.2], fL: [0.12, 0, 0.6, 0, 0], fR: [-0.12, 0.12, 0.1, -0.3, 1.0] }), "in"]);
+      keys.push([S + 42, q({ hip: [0, hy - 0.22, 0.32], hr: [0.1, -1.2, 0], sp: [0.3, -0.4, 0], hd: [0, 1.3, 0], hR: [-0.32, 0.72, -0.1], hL: [0.1, 1.2, 0.4], fL: [0.12, 0, 0.6, 0, 0] }), "io"]);
+      keys.push([S + 46, q({ hip: [0, hy + 0.05, 0.42], hr: [-0.2, 0.5, 0], sp: [-0.2, 0.5, 0], hd: [0, -0.6, 0], hR: [-0.04, 1.7, 0.86], eR: [-1, 0, 0], hL: [0.44, 1.0, -0.2], fL: [0.12, 0, 0.6, 0, 0], fR: [-0.12, 0.12, 0.1, -0.3, 1.0] }), "in"]);
       keys.push([E + 4, q({ hip: [0, hy + 0.05, 0.42], hr: [-0.25, 0.8, 0], sp: [-0.3, 0.5, 0], hd: [0, -0.8, 0], hR: [0.05, 2.0, 0.4], eR: [-1, 0, 0.2], hL: [0.46, 0.98, -0.24], fL: [0.12, 0, 0.6, 0, 0], fR: [-0.12, 0.12, 0.1, -0.3, 1.0] }), "out"]);
       keys.push([N, I, "io"]);
       return keys;
@@ -226,11 +252,11 @@ const brawl = (I) => {
 };
 // 誰がどの技をどの型で出すか。[型, 軌跡を描く部位]
 const MOVESET = {
-  akemi: { light: "palmR", light2: "backhand", light3: "hip", heavy: "spin", heavy2: "roundhouse", finA: "whirl", finB: "overhead", rush: "tackle", upper: "kickUp", air: "airkick", air2: "airUp", airHeavy: "smash", special: "throwR", superRush: "flurry" },
-  toki: { light: "palmR", light2: "kickF", light3: "backhand", heavy: "roundhouse", heavy2: "hip", finA: "whirl", finB: "roundhouse", rush: "tackle", upper: "kickUp", air: "airkick", air2: "airUp", airHeavy: "smash", special: "throwR" },
+  akemi: { light: "palmR", light2: "backhand", light3: "pinch", heavy: "spin", heavy2: "roundhouse", finA: "whirl", finB: "overhead", rush: "tackle", upper: "kickUp", air: "airkick", air2: "airUp", airHeavy: "smash", special: "throwR", superRush: "flurry" },
+  toki: { light: "palmR", light2: "kickF", light3: "backhand", heavy: "roundhouse", heavy2: "hip", finA: "whirl", finB: "roundhouse", rush: "stone", upper: "kickUp", air: "airkick", air2: "airUp", airHeavy: "smash", special: "throwR" },
   baba: { light: "palm", light2: "upslash", light3: "backhand", heavy: "overhead", heavy2: "spin", finA: "whirl", finB: "headbutt", rush: "thrust", upper: "upslash", air: "airslash", air2: "airUp", airHeavy: "smash", special: "throwL", counterStrike: "spin" },
-  hachi: { light: "backhand", light2: "hip", light3: "headbutt", heavy: "overhead", heavy2: "upslash", finA: "whirl", finB: "stomp", rush: "tackle", upper: "upslash", air: "airslash", air2: "airUp", airHeavy: "smash", special: "throwL", superQuake: "stomp" },
-  tsuru: { light: "thrust", light2: "backhand", light3: "headbutt", heavy: "spin", heavy2: "hip", finA: "whirl", finB: "thrust", rush: "thrust", upper: "upslash", air: "airslash", air2: "airUp", airHeavy: "smash", special: "throwL", superVanish: "thrust" },
+  hachi: { light: "backhand", light2: "hip", light3: "headbutt", heavy: "overhead", heavy2: "upslash", finA: "whirl", finB: "stomp", rush: "tackle", upper: "lift", air: "airslash", air2: "airUp", airHeavy: "smash", special: "throwL", superQuake: "stomp" },
+  tsuru: { light: "thrust", light2: "backhand", light3: "headbutt", heavy: "spin", heavy2: "hip", finA: "whirl", finB: "thrust", rush: "slide", upper: "upslash", air: "airslash", air2: "airUp", airHeavy: "smash", special: "throwL", superVanish: "thrust" },
 };
 const CLIPS = {};
 for (const id of IDS) {
@@ -240,7 +266,7 @@ for (const id of IDS) {
 }
 export const moveType = (id, move) => MOVESET[id][move];
 // 軌跡を描く部位と太さ
-export const TRAIL_OF = { palm: ["handL"], throwL: ["handL"], palmR: ["handR"], throwR: ["handR"], kickF: ["foot", 1], roundhouse: ["foot", 1], airkick: ["foot", 1], kickUp: ["foot", 1], upslash: ["blade", 1], overhead: ["blade", 1], airslash: ["blade", 1], spin: ["blade", 1], backhand: ["blade", 1], whirl: ["blade", 1], thrust: ["blade"], airUp: ["blade", 1], smash: ["blade", 1], stomp: ["blade", 1], flurry: ["blade"] };
+export const TRAIL_OF = { palm: ["handL"], pinch: ["handL"], slide: ["handR", 1], throwL: ["handL"], palmR: ["handR"], throwR: ["handR"], kickF: ["foot", 1], roundhouse: ["foot", 1], airkick: ["foot", 1], kickUp: ["foot", 1], upslash: ["blade", 1], overhead: ["blade", 1], airslash: ["blade", 1], spin: ["blade", 1], backhand: ["blade", 1], whirl: ["blade", 1], thrust: ["blade"], airUp: ["blade", 1], smash: ["blade", 1], stomp: ["blade", 1], flurry: ["blade"] };
 
 
 // ---- 被弾クリップ: 0が当たった瞬間の形。len=硬直の長さ ----
@@ -268,7 +294,7 @@ const HITS = {
     [n * 0.74, P({ hip: [0, 0.5, -0.1], hr: [0.3, -0.7, 0], sp: [0.55, -0.1, 0], hd: [-0.3, 0.6, 0], hL: [0.16, 0.52, 0.52], hR: [-0.5, 0.9, -0.2], fL: [0.17, 0, 0.36, 0, 0], fR: [-0.22, 0.05, -0.36, -0.9, 0.6] }, i), "in"],
     [n, P({ hip: [0, i.hip[1] - 0.06, 0] }, i), "io"]],
 };
-const HIT_KIND = { light: "light", light2: "light2", light3: "gut", air: "light", rush: "gut", finA: "light", superRush: "light", projectile: "gut", heavy: "launch", heavy2: "launch", finB: "launch", upper: "launch", counterStrike: "launch", timeBurst: "launch" };
+const HIT_KIND = { light: "light", light2: "light2", light3: "gut", air: "light", rush: "gut", slip: "launch", finA: "light", superRush: "light", projectile: "gut", heavy: "launch", heavy2: "launch", finB: "launch", upper: "launch", counterStrike: "launch", timeBurst: "launch" };
 // 宙に浮かされている間。当たるたびに反り返り、力なく漂う
 const JUGGLE = (i, slam) => slam ? [
   [0, P({ hip: [0, 0.9, 0], hr: [0.4, -0.3, 0], sp: [0.7, 0, 0], hd: [0.3, 0.2, 0], hL: [0.3, 1.5, 0.3], hR: [-0.3, 1.5, 0.3], fL: [0.14, 0.5, 0.1, 0, 0.5], fR: [-0.14, 0.6, -0.1, 0, 0.8] }, i)],

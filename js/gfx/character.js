@@ -227,6 +227,28 @@ export class Character {
     else { const S = (kind === "handL") !== flip ? "L" : "R"; this.bonePos("fore" + S, from).lerp(this.bonePos("hand" + S, to), 0.55); to.set(S === "L" ? 0.12 : -0.12, 0, 0).applyMatrix4(this.bones["hand" + S].matrixWorld); }
   }
 
+  // その瞬間の姿をそのまま残した影(形は使い回し、骨だけ写し取る)
+  ghost(color, dx = 0) {
+    const g = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6 }), shift = new THREE.Matrix4().makeTranslation(dx, 0, 0);
+    let skel = null;
+    this.group.updateMatrixWorld(true);
+    this.group.traverse((o) => {
+      if (!o.isSkinnedMesh || o.material.side === THREE.BackSide) return;
+      if (!skel) skel = new THREE.Skeleton(o.skeleton.bones.map((b) => { const n = new THREE.Bone(); n.matrixWorld.copy(b.matrixWorld).premultiply(shift); return n; }), o.skeleton.boneInverses.map((m) => m.clone()));
+      const m = new THREE.SkinnedMesh(o.geometry, mat);
+      m.bind(skel, new THREE.Matrix4()); m.frustumCulled = false; g.add(m);
+    });
+    for (const s of this.soft) {
+      const src = s.mesh.isMesh ? s.mesh : s.mesh.children[0], geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(src.geometry.attributes.position.array.slice(), 3)); geo.setIndex(src.geometry.index);
+      const m = new THREE.Mesh(geo, mat); m.position.x = dx; m.frustumCulled = false; g.add(m); (g.userData.own ??= []).push(geo);
+    }
+    mat.side = THREE.DoubleSide;
+    g.userData.free = () => { mat.dispose(); skel?.dispose(); g.userData.own?.forEach((q) => q.dispose()); };
+    g.userData.mat = mat;
+    return g;
+  }
+
   bonePos(name, out = V()) { return out.setFromMatrixPosition(this.bones[name].matrixWorld); }
 
   setVisible(v) { this.group.visible = this.world.visible = v; }

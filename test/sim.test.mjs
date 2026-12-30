@@ -306,6 +306,7 @@ function startAndSkipIntro(game) {
   console.log("テスト13: 飛び道具");
   const shot = (guard) => {
     const { game } = makeGame();
+    game.playerChar = "toki"; game.cpuChar = "baba";
     startAndSkipIntro(game);
     const p2 = game.fighters[1];
     let t = 0;
@@ -314,9 +315,44 @@ function startAndSkipIntro(game) {
     runSteps(game, 120);
     return { hp: p2.hp, left: game.projectiles.length };
   };
-  check("命中で11ダメージ", shot(false).hp === 89);
-  check("ガードで防げる", shot(true).hp === 100);
+  check("命中で11ダメージ", shot(false).hp === 81);
+  check("ガードで防げる", shot(true).hp === 92);
   check("弾が残らない", shot(false).left === 0);
+}
+
+// --- テスト19: 当たったときの状態と、設定どおりの固有技 ---
+{
+  console.log("テスト19: 知恵の技");
+  const { CHARS } = await import("../js/data/chars.js");
+  const duel = (id, foe, gap, script, frames, foeInput) => {
+    const { game } = makeGame();
+    game.playerChar = id; game.cpuChar = foe;
+    startAndSkipIntro(game);
+    const [a, b] = game.fighters; a.x = b.x - gap; let t = 0;
+    game.input.poll = () => ({ move: 0, guard: false, edges: [], ...script(t++, a, b) });
+    if (foeInput) { let k = 0; game.cpu.poll = () => ({ move: 0, guard: false, edges: [], ...foeInput(k++, a, b) }); }
+    const seen = { status: new Set(), states: new Set(), maxY: 0, game, a, b };
+    for (let i = 0; i < frames; i++) { game.step(); if (b.status) seen.status.add(b.status.kind); seen.states.add(b.state); seen.maxY = Math.max(seen.maxY, b.y); }
+    return seen;
+  };
+  const once = (e, m = 0) => (t) => (t === 0 ? { edges: [e], move: m } : {});
+  check("梅干しで鈍る", duel("akemi", "baba", 220, once("special"), 90).status.has("sour"));
+  check("干ししいたけで重くなる", duel("toki", "baba", 220, once("special"), 90).status.has("heavy"));
+  check("新聞紙で見えなくなる", duel("tsuru", "baba", 220, once("special"), 90).status.has("blind"));
+  const slow = (st) => { const r = duel("toki", "baba", 300, () => ({}), 1); r.b.status = st; const x = r.b.x; r.game.cpu.poll = () => ({ move: 1, guard: false, edges: [] }); for (let i = 0; i < 20; i++) r.game.step(); return r.b.x - x; };
+  check("重い間は歩みが遅い", slow({ kind: "heavy", t: 99 }) < slow(null) * 0.7);
+  const tea = duel("baba", "toki", 330, once("special"), 150, (k) => ({ move: k > 45 ? -1 : 0 }));
+  check("茶殻を踏むと滑ってころぶ", tea.states.has(State.DOWN) && tea.b.hp < 100);
+  const beans = duel("hachi", "toki", 170, once("special"), 90);
+  check("炒り豆が何粒も当たる", beans.b.hp <= 94);
+  const stone = duel("toki", "baba", 150, once("heavy", 1), 70, once("light"));
+  check("漬物石は殴られても止まらない", stone.b.hp < 92 && stone.a.hp < 100);
+  const kabo = duel("hachi", "toki", 78, once("heavy", -1), 70).maxY, plain = duel("toki", "baba", 78, once("heavy", -1), 70).maxY;
+  check("かぼちゃは打ち上げが高い", kabo > plain * 1.2);
+  const low = duel("tsuru", "baba", 190, once("heavy", 1), 60);
+  check("燕は遠くから低く届く", low.b.hp < 92);
+  const flow = duel("baba", "toki", 110, (t, a) => { if (t === 0) a.gauge = 100; return t === 0 ? { edges: ["counter"] } : {}; }, 120, (k) => (k === 2 ? { edges: ["light"] } : {}));
+  check("受け流しで端まで流れる", flow.b.x > ARENA_RIGHT - 60 || flow.b.x - flow.a.x > 430);
 }
 
 // --- テスト14: 時止め中の打撃は解除時に入る ---
