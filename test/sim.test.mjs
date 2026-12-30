@@ -5,7 +5,7 @@ globalThis.window = { addEventListener() {} };
 
 const { Game } = await import("../js/game.js");
 const { State } = await import("../js/fighter.js");
-const { ARENA_LEFT, ARENA_RIGHT, INTRO_STEPS } = await import("../js/config.js");
+const { ARENA_LEFT, ARENA_RIGHT, INTRO_STEPS, STOP_FRAMES } = await import("../js/config.js");
 
 let passed = 0, failed = 0;
 function check(name, cond) {
@@ -263,7 +263,7 @@ function startAndSkipIntro(game) {
   const frozenX = game.fighters[0].x;
   runSteps(game, 10);
   check("相手は凍結", game.fighters[0].x === frozenX);
-  runSteps(game, 50);
+  runSteps(game, STOP_FRAMES);
   check("時止め終了", game.stopFrames === 0);
 }
 
@@ -284,6 +284,147 @@ function startAndSkipIntro(game) {
   runSteps(game, 120);
   check("攻撃側ゲージ増加", p1.gauge > g1);
   check("防御側ゲージ増加", p2.gauge > g2);
+}
+
+// --- テスト12: 連携 ---
+{
+  console.log("テスト12: 弱→弱→強の連携");
+  const { game } = makeGame();
+  startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
+  p1.x = p2.x - 80;
+  let t = 0, best = 0;
+  const seen = new Set();
+  game.input.poll = () => { t++; return { move: 0, guard: false, edges: t === 1 ? ["light"] : t === 8 ? ["light"] : t === 20 ? ["heavy"] : [] }; };
+  for (let i = 0; i < 110; i++) { game.step(); best = Math.max(best, p2.comboTaken); if (p1.moveId) seen.add(p1.moveId); }
+  check("3つの技がつながる", seen.has("light2") && seen.has("finB") && best === 3);
+  check("連続ヒットは補正される", p2.hp > 100 - (8 + 7 + 18) && p2.hp < 100 - 8 - 7);
+}
+
+// --- テスト13: 飛び道具 ---
+{
+  console.log("テスト13: 飛び道具");
+  const shot = (guard) => {
+    const { game } = makeGame();
+    startAndSkipIntro(game);
+    const p2 = game.fighters[1];
+    let t = 0;
+    game.input.poll = () => ({ move: 0, guard: false, edges: ++t === 1 ? ["special"] : [] });
+    game.cpu.poll = () => ({ move: 0, guard, edges: [] });
+    runSteps(game, 120);
+    return { hp: p2.hp, left: game.projectiles.length };
+  };
+  check("命中で11ダメージ", shot(false).hp === 89);
+  check("ガードで防げる", shot(true).hp === 100);
+  check("弾が残らない", shot(false).left === 0);
+}
+
+// --- テスト14: 時止め中の打撃は解除時に入る ---
+{
+  console.log("テスト14: 時止め中の打撃");
+  const { game } = makeGame();
+  game.playerChar = "toki"; game.cpuChar = "baba";
+  startAndSkipIntro(game);
+  const [p1, p2] = game.fighters;
+  p1.gauge = 100; p1.x = p2.x - 90;
+  let t = 0;
+  game.input.poll = () => ({ move: 0, guard: false, edges: ++t === 1 ? ["counter"] : t > 34 ? ["heavy"] : [] });
+  runSteps(game, 100);
+  check("停止中は体力が減らない", game.stopFrames > 0 && game.stopHits > 0 && p2.hp === p2.char.maxHp);
+  game.input.poll = () => ({ move: 0, guard: false, edges: [] });
+  runSteps(game, 90);
+  check("解除時にまとめて入る", p2.hp < p2.char.maxHp);
+}
+
+// --- テスト15: 2本先取 ---
+{
+  console.log("テスト15: ラウンド制");
+  const { game } = makeGame();
+  let result = null;
+  game.ui.showResult = (o) => { result = o; };
+  startAndSkipIntro(game);
+  for (let r = 0; r < 2; r++) {
+    while (game.introSteps < game.introLength) game.step();
+    game.fighters[1].hp = 5; game.timer = 0.01;
+    runSteps(game, 200);
+  }
+  check("2本取ると試合終了", result === "win" && game.wins[0] === 2);
+}
+
+// --- テスト17: 全員の名前つきコンボが実際につながる ---
+{
+  console.log("テスト17: 名前つきコンボ(5人x6種)");
+  const { CPU } = await import("../js/cpu.js");
+  const { CHAR_IDS, CHARS } = await import("../js/data/chars.js");
+  const table = [];
+  for (const id of CHAR_IDS) for (const foe of ["tsuru", "hachi"]) CHARS[id].combos.forEach((c, i) => {
+    const { game } = makeGame();
+    game.playerChar = id; game.cpuChar = foe;
+    startAndSkipIntro(game);
+    const [a, b] = game.fighters;
+    b.hp = 999; b.char = { ...b.char, maxHp: 999 };
+    a.x = b.x - (c.seq[0] === "rush" ? 170 : 78);
+    const bot = new CPU();
+    bot.level = { combo: 1, guard: 0, attack: 0, think: 1 };
+    bot.think = () => {};
+    let started = false, best = 0, names = [];
+    game.input.poll = () => {
+      if (!started) { started = true; bot.plan = c.seq.slice(); bot.press(a, bot.plan.shift()); }
+      return bot.poll(a, b);
+    };
+    for (let k = 0; k < 260; k++) { game.step(); best = Math.max(best, b.comboTaken); if (game.named && names.at(-1) !== game.named.name) names.push(game.named.name); }
+    const dmg = 999 - b.hp;
+    table.push({ id, foe, name: c.name, ok: names.includes(c.name), best, dmg });
+  });
+  for (const r of table) if (!r.ok || process.env.V) console.log("   ", r.ok ? "ok" : "NG", r.id, "vs", r.foe, r.name, r.best + "hit", r.dmg + "dmg");
+  check(`全コンボ成立 (${table.filter((r) => r.ok).length}/${table.length})`, table.every((r) => r.ok));
+  check("1コンボで体力満タンからは倒せない", table.every((r) => r.dmg < CHARS[r.foe].maxHp));
+}
+
+// --- テスト18: 固有の知恵袋 ---
+{
+  console.log("テスト18: 新しい知恵袋");
+  const run = (id, setup) => {
+    const { game } = makeGame();
+    game.playerChar = id; game.cpuChar = "toki";
+    startAndSkipIntro(game);
+    const [a, b] = game.fighters; a.gauge = 100; a.x = b.x - 130; let t = 0;
+    setup?.(game, a, b);
+    game.input.poll = () => ({ move: 0, guard: false, edges: ++t === 1 ? ["counter"] : [] });
+    const x0 = a.x; let side = false, down = false;
+    for (let i = 0; i < 130; i++) { game.step(); if (a.x > b.x) side = true; if (b.state === State.DOWN) down = true; }
+    return { a, b, side, down, x0 };
+  };
+  const r = run("akemi"); check("あけみの連打が多段で入りダウン", r.b.hp < 80 && r.down);
+  const q = run("hachi", (g) => { let k = 0; g.cpu.poll = () => ({ move: 0, guard: false, edges: ++k === 6 ? ["light"] : [] }); });
+  check("はちは殴られても出し切る", q.b.hp < 75 && q.a.hp < q.a.char.maxHp);
+  const v = run("tsuru"); check("つるは背後へ回って突く", v.side && v.b.hp < 80);
+}
+
+// --- テスト16: CPU同士の長時間対戦 ---
+{
+  console.log("テスト16: ランダム対戦の安定性");
+  const { CPU } = await import("../js/cpu.js");
+  let finished = 0, bad = 0;
+  const { CHAR_IDS: IDS } = await import("../js/data/chars.js");
+  const score = {}, named = {};
+  for (let m = 0; m < 100; m++) {
+    const { game } = makeGame();
+    game.playerChar = IDS[m % 5]; game.cpuChar = IDS[Math.floor(m / 5) % 5];
+    game.ui.showResult = (o) => { finished++; if (game.playerChar !== game.cpuChar) { const w = o === "win" ? game.playerChar : o === "lose" ? game.cpuChar : null; for (const c of [game.playerChar, game.cpuChar]) { score[c] ??= [0, 0]; score[c][1]++; if (c === w) score[c][0]++; } } };
+    const a = new CPU(), b = new CPU();
+    game.input.poll = () => a.poll(game.fighters[0], game.fighters[1]);
+    game.cpu.poll = (x, y) => b.poll(x, y);
+    game.startMatch();
+    for (let i = 0; i < 60 * 60 * 6 && game.mode !== "result"; i++) {
+      game.step();
+      for (const f of game.fighters) if (!Number.isFinite(f.x) || f.hp < 0 || f.x < ARENA_LEFT || f.x > ARENA_RIGHT) bad++;
+      if (game.named && game.named.at === game.stepCount) named[game.named.combo.seq.length] = (named[game.named.combo.seq.length] || 0) + 1;
+    }
+  }
+  console.log("    勝率", Object.entries(score).map(([k, [w, n]]) => `${k} ${w}/${n}`).join("  "), " 成立コンボ(手数別)", JSON.stringify(named));
+  check("全試合が決着する", finished === 100);
+  check("座標・体力が壊れない", bad === 0);
 }
 
 console.log(`\n結果: ${passed} passed, ${failed} failed`);

@@ -1,637 +1,384 @@
-import { VIEW_W, VIEW_H, GROUND_Y, BODY_W, BODY_H } from "./config.js";
+// 3D描画とカメラ演出。勝敗のルールは持たず、Game の状態を読むだけ。
+import * as THREE from "three";
 import { State } from "./fighter.js";
-import { GAUGE_MAX } from "./config.js";
+import { CHAR_IDS } from "./data/chars.js";
+import { GROUND_Y, VIEW_W, STOP_FRAMES, CAST_FRAMES, WARP_FRAMES } from "./config.js";
+import { Character } from "./gfx/character.js";
+import { choosePose, sampleClip, mirrorPose, WALK_RATE, moveType, TRAIL_OF } from "./gfx/poses.js";
+import { buildStage } from "./gfx/stage.js";
+import { makePost } from "./gfx/post.js";
+import { FX } from "./gfx/fx.js";
 
-// 参照プロトタイプの配色
-const COL = {
-  bg: "#f5ebdd",
-  ink: "#24364b",
-  red: "#d84a3a",
-  redDark: "#a83a2c",
-  gold: "#e8b957",
-  blue: "#3c8dad",
-  green: "#3c6e57",
-  skin: "#f0c39c",
-  hairBaba: "#f4f2ee",
-  hairToki: "#dfe6ee",
-  ground: "#6b6259",
-  wall: "#c9a27c",
-  win: "#8fb8c4",
+const S = 0.0175; // 論理ピクセル→メートル
+const wx = (x) => (x - VIEW_W / 2) * S;
+const toWorld = (x, y, z = 0) => new THREE.Vector3(wx(x), (GROUND_Y - y) * S, z);
+const pick = (a) => a[(Math.random() * a.length) | 0];
+const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const TRAIL_COLOR = { akemi: "#ffc2d8", toki: "#ff9db8", baba: "#e8f7ff", hachi: "#dcffc8", tsuru: "#ffe08a" };
+// 描き文字: 動きの型ごと。使い手だけの文字があればそちらを優先
+const WORDS = {
+  palm: ["パシッ", "ペシッ"], palmR: ["ペシッ", "ピシャッ"], backhand: ["バシィッ"], upslash: ["シャッ"], overhead: ["ズドン！"], roundhouse: ["ズバァン！"], kickF: ["ドカッ"], airkick: ["ベチィン"], airslash: ["ザシュッ"], airUp: ["カッ"], smash: ["ドゴォン！"],
+  hip: ["ボヨン！"], headbutt: ["ゴチンッ！"], whirl: ["バシ"], stomp: ["ズシン！"], thrust: ["トスッ"], tackle: ["ドンッ"], kickUp: ["スパァン！"], flurry: ["ペチ"], spin: ["ブォン！"],
 };
-
-const PALETTES = {
-  player: { side: "left" },
-  cpu: { side: "right" },
+const OWN_WORDS = {
+  akemi: { spin: ["カァン！"], overhead: ["クワァン！"], backhand: ["コンッ"], smash: ["グワァン！"], upslash: ["カーン！"] },
+  baba: { overhead: ["ジャキン！"], upslash: ["シャキッ"], spin: ["チョキン！"], thrust: ["ザクッ"], projectile: ["チョキッ"], whirl: ["チョキ"] },
+  hachi: { overhead: ["ボッコン！"], backhand: ["ボコッ"], upslash: ["ドゴッ"], projectile: ["ゴロン！"], smash: ["ボグシャッ！"] },
+  tsuru: { backhand: ["コツン"], spin: ["ポカン！"], thrust: ["ツン！"], projectile: ["ヒュゥ…"], upslash: ["カコン"] },
+  toki: { projectile: ["ボフッ"] },
 };
-
-const MAX_PARTICLES = 48;
-const MAX_POPUPS = 6;
+const SPECIAL_WORDS = { counterStrike: ["チョッキン！！"], timeBurst: ["ドッスン！！"], superQuake: ["ズズゥン！！"], superVanish: ["トンッ！！"] };
 
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
+    this.cinematic = true;
     this.debug = false;
-    this.time = 0;
-    this.bg = null;
-    this.particles = [];
-    this.popups = [];
     this.shake = 0;
+    this.time = 0;
+    this.last = performance.now();
+    this.coarse = matchMedia("(pointer: coarse)").matches;
+    this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.toneMapping = THREE.NoToneMapping;
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog("#a03a3c", 24, 62);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 140);
+    this.pool = new Map();
+    this.slots = [null, null];
+    this.cam = { p: new THREE.Vector3(0, 1.6, 8), t: new THREE.Vector3(0, 1.1, 0), fov: 34, cut: true, shot: "" };
+    this.fxState = { radial: 0, lines: 0, flash: 0, impact: 0, stop: 0, r: 0, rT: 0, punch: 0, punchDir: 1 };
+    this.vis = [this.freshVis(), this.freshVis()];
+    this.quality = 1; // 重い端末では自動で下げる
+    this.slow = 0;
+    this.portraits = {};
+  }
+
+  freshVis() { return { state: "", attackId: -1, swung: false, koT: 0, dust: 0, jitter: 0, stepT: 0 }; }
+
+  // 重い処理を小分けにして進捗を知らせる。造形は選ばれている2人だけ先に作る
+  async load(progress, ids) {
+    const wait = () => new Promise((r) => setTimeout(r, 16));
+    progress(0.08, "商店街を開けています"); await wait();
+    this.stage = buildStage(); this.scene.add(this.stage.root);
+    this.fx = new FX(this.scene);
+    progress(0.3, "一人目が腰を上げています"); await wait();
+    this.character(ids[0], 0);
+    progress(0.6, "二人目が身支度をしています"); await wait();
+    this.character(ids[1], 1);
+    progress(0.85, "提灯に灯を入れています"); await wait();
+    for (const id of CHAR_IDS) this.portraits[id] = `img/${id}.jpg`;
+    this.post = makePost(this.gl, this.scene, this.camera, 4);
+    this.resize();
+    progress(0.94, "まもなく開店"); await wait();
+    this.gl.compile(this.scene, this.camera);
+    progress(1, "開店");
+  }
+
+  typeOf(id, move) { return moveType(id, move) || move; }
+
+  character(id, slot) {
+    const key = id + slot;
+    if (!this.pool.has(key)) {
+      const c = new Character(id);
+      this.pool.set(key, c);
+      this.scene.add(c.group, c.world);
+      c.setVisible(false);
+    }
+    return this.pool.get(key);
   }
 
   resize() {
-    this.canvas.width = VIEW_W;
-    this.canvas.height = VIEW_H;
-    this.bg = null;
+    const w = Math.max(1, this.canvas.clientWidth || innerWidth), h = Math.max(1, this.canvas.clientHeight || innerHeight);
+    this.w = w; this.h = h;
+    const dpr = Math.min(devicePixelRatio || 1, this.coarse ? 1.6 : 1.75) * this.quality;
+    this.gl.setPixelRatio(dpr); this.gl.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.portrait = h > w * 1.05;
+    // 縦画面では下側を操作ボタンに空ける
+    if (this.portrait) this.camera.setViewOffset(w, h, 0, h * 0.09, w, h); else if (this.coarse) this.camera.setViewOffset(w, h, 0, h * 0.1, w, h); else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+    if (this.post) { this.post.comp.setPixelRatio(dpr); this.post.comp.setSize(w, h); this.post.u.uPx.value = dpr; }
+    this.cam.cut = true;
   }
 
-  // ---- エフェクト生成 ----
-  fxHit(x, y, damage, heavy) {
-    const n = heavy ? 12 : 7;
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 60 + Math.random() * (heavy ? 220 : 140);
-      this.particles.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60,
-        life: 0, max: 18 + Math.random() * 10,
-        color: heavy ? COL.red : COL.gold,
-        size: 3 + Math.random() * 4, star: true,
-      });
-    }
-    this.popup(x, y - 40, `-${damage}`, heavy ? 30 : 22, heavy ? COL.red : COL.ink);
-    this.capParticles();
-  }
-
-  fxGuard(x, y) {
-    for (let i = 0; i < 5; i++) {
-      this.particles.push({
-        x: x + (Math.random() - 0.5) * 40, y: y + (Math.random() - 0.5) * 30,
-        vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60,
-        life: 0, max: 14, color: COL.blue, size: 3, star: false,
-      });
-    }
-    this.popup(x, y - 50, "ガード", 18, COL.blue);
-    this.capParticles();
-  }
-
-  fxCounter(x, y) {
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      this.particles.push({
-        x, y, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200,
-        life: 0, max: 24, color: COL.gold, size: 4, star: true,
-      });
-    }
-    this.popup(x, y - 70, "ずれた!", 34, COL.gold);
-    this.capParticles();
-  }
-
-  fxKO(x, y) {
-    for (let i = 0; i < 14; i++) {
-      const a = Math.random() * Math.PI * 2;
-      this.particles.push({
-        x, y, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160 - 80,
-        life: 0, max: 30, color: i % 2 ? COL.red : COL.ink,
-        size: 4 + Math.random() * 4, star: true,
-      });
-    }
-    this.popup(x, VIEW_H / 2 - 60, "K.O.!", 64, COL.red);
-    this.capParticles();
-  }
-
-  popup(x, y, text, size, color) {
-    if (this.popups.length >= MAX_POPUPS) this.popups.shift();
-    this.popups.push({ x, y, text, size, color, life: 0, max: 55 });
-  }
-
-  capParticles() {
-    if (this.particles.length > MAX_PARTICLES) {
-      this.particles.splice(0, this.particles.length - MAX_PARTICLES);
-    }
-  }
-
+  // ---- Game から呼ばれる演出 ----
   clearEffects() {
-    this.particles.length = 0;
-    this.popups.length = 0;
-    this.shake = 0;
+    this.fx?.clear(); this.shake = 0;
+    Object.assign(this.fxState, { radial: 0, lines: 0, flash: 0, impact: 0, stop: 0, r: 0, rT: 0, punch: 0, punchDir: 1 });
+    this.big = null; this.vis = [this.freshVis(), this.freshVis()]; this.cam.cut = true;
+    for (const c of this.pool.values()) c.resetSoft();
   }
+  onRound() { this.cam.cut = true; }
+  onEnd() { this.stage.cheer(1); }
 
-  // ---- 背景(参照版構図・事前描画) ----
-  buildBackground() {
-    const c = document.createElement("canvas");
-    c.width = VIEW_W;
-    c.height = VIEW_H;
-    const g = c.getContext("2d");
+  hitPoint(f, h = 0.74) { return toWorld(f.x + f.facing * 15, f.feetY - 96 * h, 0.12); }
 
-    // 地は生成り
-    g.fillStyle = COL.bg;
-    g.fillRect(-20, -20, VIEW_W + 40, VIEW_H + 40);
-
-    // 床屋の壁(ベージュ+朱赤の帯)
-    g.fillStyle = COL.wall;
-    g.fillRect(150, 140, 660, 310);
-    g.fillStyle = COL.red;
-    g.fillRect(150, 140, 660, 60);
-    g.fillStyle = "#fff";
-    g.font = "bold 40px sans-serif";
-    g.textAlign = "center";
-    g.fillText("バーバー馬場", 480, 184);
-
-    // ショーウィンドウ
-    g.fillStyle = COL.win;
-    g.fillRect(220, 240, 220, 210);
-    g.fillRect(520, 240, 220, 210);
-    g.fillStyle = COL.ink;
-    g.font = "bold 17px sans-serif";
-    g.textAlign = "center";
-    g.fillText("町内会長選挙", 330, 290);
-    g.fillText("顔そり あります", 630, 290);
-    // 窓の桟
-    g.strokeStyle = "rgba(36,54,75,0.4)";
-    g.lineWidth = 4;
-    g.strokeRect(220, 240, 220, 210);
-    g.strokeRect(520, 240, 220, 210);
-    g.beginPath();
-    g.moveTo(330, 240); g.lineTo(330, 450);
-    g.moveTo(220, 345); g.lineTo(440, 345);
-    g.moveTo(630, 240); g.lineTo(630, 450);
-    g.moveTo(520, 345); g.lineTo(740, 345);
-    g.stroke();
-
-    // 左端のバーバーポール(縞)
-    const px = 90;
-    g.fillStyle = "#fff";
-    g.fillRect(px - 17, 200, 34, 220);
-    for (let i = 0; i < 7; i++) {
-      g.fillStyle = i % 2 ? COL.red : COL.blue;
-      g.fillRect(px - 17, 210 + i * 30, 34, 15);
-    }
-    g.fillStyle = COL.ink;
-    g.beginPath(); g.arc(px, 192, 14, 0, Math.PI * 2); g.fill();
-    g.fillStyle = COL.gold;
-    g.beginPath(); g.arc(px, 192, 7, 0, Math.PI * 2); g.fill();
-
-    // 地面
-    g.fillStyle = COL.ground;
-    g.fillRect(-20, GROUND_Y - 20, VIEW_W + 40, VIEW_H - GROUND_Y + 40);
-    g.fillStyle = "rgba(255,255,255,0.15)";
-    g.fillRect(-20, GROUND_Y - 20, VIEW_W + 40, 5);
-
-    // 路面の目地
-    g.strokeStyle = "rgba(0,0,0,0.15)";
-    g.lineWidth = 2;
-    for (let x = 0; x < VIEW_W; x += 120) {
-      g.beginPath();
-      g.moveTo(x, GROUND_Y - 10);
-      g.lineTo(x - 60, VIEW_H);
-      g.stroke();
-    }
-
-    this.bg = c;
+  fxHit(ev) {
+    const { attacker: a, defender: d, move } = ev, heavy = ev.type === "hitHeavy", dir = Math.sign(d.x - a.x) || a.facing;
+    const p = this.hitPoint(d, ["upslash", "kickUp"].includes(this.typeOf(a.charId, move.id)) ? 0.95 : 0.76), power = move.id === "counterStrike" || move.id === "timeBurst" || (move.id.startsWith("super") && heavy) ? 2.4 : heavy ? 1.7 : 0.8;
+    this.fx.impact(p, power, dir);
+    const type = this.typeOf(a.charId, move.id), txt = move.last ? "ドッカァン！" : pick(SPECIAL_WORDS[move.id] || OWN_WORDS[a.charId]?.[type] || WORDS[type] || ["バシッ"]);
+    if (ev.armored) this.fx.word("効かぬ", p.clone().add(new THREE.Vector3(0, 0.7, 0)), { size: 0.6, color: "#d8f0c0" });
+    else if (heavy || Math.random() < 0.6) this.fx.word(txt, p.clone().add(new THREE.Vector3(-dir * 0.35, heavy ? 0.62 : 0.55, 0)), { size: heavy ? 0.62 + power * 0.1 : 0.5, color: heavy ? "#ff5a2c" : "#ffcf3f", life: heavy ? 0.85 : 0.5 });
+    const F = this.fxState;
+    F.radial = Math.max(F.radial, heavy ? 0.075 : 0.015);
+    if (heavy) { if (power > 2) F.impact = 0.034; F.lines = Math.max(F.lines, 0.6); this.stage.cheer(0.75); }
+    F.punch = Math.max(F.punch, heavy ? 1 : move.id === "light2" ? 0.5 : 0.28); F.punchDir = dir;
+    this.focus(p);
   }
+  fxGuard(ev) { const d = ev.defender; this.fx.guard(this.hitPoint(d, 0.78).add(new THREE.Vector3(d.facing * 0.32, 0, 0.1)), d.facing); if (Math.random() < 0.5) this.fx.word("ガキン", this.hitPoint(d, 1.15), { size: 0.55, color: "#7cc4ff", life: 0.45 }); }
+  fxCounter(ev) {
+    const d = ev.defender; this.big = { f: d, t: 0, shut: -1 };
+    this.fxState.flash = 0.5; this.fxState.lines = 1; this.focus(toWorld(d.x, d.feetY - 80));
+    this.fx.ring(this.hitPoint(d, 0.8), 3.4, "#ffd36b", 0.5); this.stage.cheer(1);
+  }
+  fxSuper(f) {
+    const F = this.fxState; F.flash = 0.35; F.lines = 1; this.focus(toWorld(f.x, f.feetY - 80));
+    this.fx.ring(this.hitPoint(f, 0.6), 3.2, f.char.accent, 0.55); this.stage.cheer(1);
+    if (f.char.knowl === "vanish") this.puff(f, 10);
+  }
+  puff(f, n = 7) { const p = toWorld(f.x, f.feetY - 50); this.fx.spark(p, n, 1.4, "#c7a6ff", 0, -2); this.fx.dust(new THREE.Vector3(p.x, p.y, 0.2), 4); }
+  fxNamed(f) { const p = toWorld(f.x, f.feetY - 110); this.fx.ring(p, 1.8, f.char.accent, 0.4); this.stage.cheer(0.9); this.namedAt = this.time; }
+  fxLand(f, kind) { const p = new THREE.Vector3(wx(f.x), 0.1, 0); this.fx.dust(p, kind === "slam" ? 10 : 6); if (kind === "slam") { this.fx.ring(p.clone().setY(0.05), 3.2, "#ffd98a", 0.35, true); this.fx.word("ドゴン！", p.clone().setY(0.9), { size: 0.75, color: "#ff8a3c" }); } }
+  fxThud(ev) { this.fx.dust(new THREE.Vector3(wx(ev.x), 0.1, 0.1), 4); }
+  fxClash(ev) { const p = toWorld(ev.x, ev.y, 0.2); this.fx.impact(p, 0.9, 0); this.fx.word("キィン", p.clone().add(new THREE.Vector3(0, 0.6, 0)), { size: 0.7, color: "#bfe6ff" }); }
+  fxShoot(f) { this.fx.ring(toWorld(f.x + f.facing * 46, f.feetY - 66), 0.8, "#fff0c0", 0.2); }
+  fxStop(owner) {
+    const F = this.fxState; F.stop = 1; F.r = 0; F.rT = 2.6; F.flash = 0.35; this.stopOwner = owner;
+    this.focus(toWorld(owner.x, owner.feetY - 60)); this.stage.cheer(0.2);
+    this.fx.ring(toWorld(owner.x, GROUND_Y - 3), 9, "#ffd36b", 0.8, true);
+  }
+  fxStopHit(d, n) { const p = this.hitPoint(d, 0.6 + (n % 3) * 0.16); this.fx.impact(p, 0.5, 0); this.shake = Math.max(this.shake, 3); }
+  fxResume() { const F = this.fxState; F.rT = 0; F.flash = 0.45; F.radial = 0.1; }
+  fxKO(x) { const F = this.fxState; F.flash = 0.35; F.lines = 1; F.radial = 0.16; this.stage.cheer(1); this.fx.dust(new THREE.Vector3(wx(x), 0.1, 0), 8); }
+  focus(p) { const v = p.clone().project(this.camera); this.post?.u.uC.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5); }
 
-  // ---- メイン描画 ----
+  // ---- 毎フレーム ----
   draw(game) {
-    const c = this.ctx;
-    this.time += 1 / 60;
-    c.clearRect(0, 0, VIEW_W, VIEW_H);
-
+    const now = performance.now(), raw = (now - this.last) / 1000; this.last = now;
+    if (!this.post) return;
+    const real = Math.min(raw, 0.05);
+    this.autoQuality(raw, game);
+    const live = game.paused ? 0 : real;
+    const slowmo = game.mode === "end" ? (game.endSteps < 55 ? 0.28 : 1) : 1;
+    this.time += live;
+    const stopped = game.stopFrames > 0 || (game.freeze > 0 && game.freezeActor?.char.knowl === "stop" && this.fxState.stop > 0);
     const fx = game.effectsEnabled !== false;
-    let sx = 0, sy = 0;
-    if (fx && this.shake > 0.3) {
-      sx = (Math.random() - 0.5) * this.shake;
-      sy = (Math.random() - 0.5) * this.shake * 0.6;
-      this.shake *= 0.86;
-    } else {
-      this.shake = 0;
-    }
 
-    c.save();
-    c.translate(sx, sy);
-
-    if (!this.bg) this.buildBackground();
-    c.drawImage(this.bg, 0, 0);
-
-    for (const f of game.fighters) this.drawFighter(c, f, fx, game);
-
-    // 時止めの暗転
-    if (game.stopFrames > 0) {
-      c.fillStyle = "rgba(36,54,75,0.35)";
-      c.fillRect(-20, -20, VIEW_W + 40, VIEW_H + 40);
-      c.fillStyle = COL.gold;
-      c.font = "900 30px sans-serif";
-      c.textAlign = "center";
-      c.fillText("時 が と ま っ た …", VIEW_W / 2, 120);
-    }
-
-    if (fx) this.drawParticles(c);
-    c.restore();
-
-    if (fx) {
-      this.drawPopups(c);
-      // 知恵袋成功時の金色フラッシュ
-      if (game.flash > 0) {
-        c.fillStyle = `rgba(232,185,87,${game.flash / 60})`;
-        c.fillRect(0, 0, VIEW_W, VIEW_H);
-      }
-    }
-    this.drawHUD(c, game);
-    if (this.debug) this.drawDebug(c, game);
-    this.drawBanner(c, game);
-    this.drawMsg(c, game);
-  }
-
-  // ---- キャラクター描画(参照版の楕円スタイルを96px判定に合わせて再構成) ----
-  drawFighter(c, f, fx, game) {
-    const ch = f.char;
-    const dir = f.facing;
-    const cx = f.x;
-    const feetY = f.feetY;
-    const t = this.time;
-    const isToki = ch.id === "toki";
-
-    const st = f.state;
-    const attacking = st === State.ATTACK || st === State.COUNTER_STRIKE;
-    const windup = attacking && f.move && f.attackFrame < f.move.startupFrames;
-    const active = attacking && f.move && f.attackFrame >= f.move.startupFrames && f.attackFrame < f.move.startupFrames + f.move.activeFrames;
-
-    const flash = fx && f.flash > 0 ? f.flash / 6 : 0;
-    const ink = (col) => (flash > 0 ? "#ffffff" : col);
-
-    c.save();
-    c.translate(cx, feetY);
-    c.scale(dir * (isToki ? 0.94 : 1), isToki ? 0.96 : 1); // ときは少し小柄
-
-    if (st === State.KO) {
-      c.rotate(-Math.PI / 2 * 0.9);
-      c.translate(0, -8);
-    } else {
-      if (st === State.IDLE) c.translate(0, Math.sin(t * 4) * 1.2);
-      if (st === State.WALK) c.translate(0, Math.abs(Math.sin(t * 10)) * -2);
-      if (st === State.GUARD || st === State.GUARD_STUN) c.translate(0, 4);
-      if (st === State.HIT_STUN) c.rotate(-0.2);
-      if (st === State.CAST) c.translate(0, Math.sin(t * 8) * 2);
-      if (windup && f.moveId === "heavy") c.translate(-6, 0);
-      if (active) c.translate(8, 0);
-    }
-
-    const skin = ink(COL.skin);
-    const body = ink(ch.bodyColor);
-    const hair = ink(ch.hairColor);
-    const step = st === State.WALK ? Math.sin(t * 10) * 5 : 0;
-
-    // ---- 脚 ----
-    c.strokeStyle = ink("#2a1d18");
-    c.lineWidth = 9;
-    c.lineCap = "round";
-    c.beginPath();
-    c.moveTo(-8, -46);
-    c.lineTo(-10 + step, -4);
-    c.moveTo(8, -46);
-    c.lineTo(10 - step, -4);
-    c.stroke();
-    // 靴
-    c.fillStyle = ink("#2a1d18");
-    c.beginPath(); c.ellipse(-12 + step, -3, 9, 4, 0, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.ellipse(12 - step, -3, 9, 4, 0, 0, Math.PI * 2); c.fill();
-
-    // ---- 胴体(楕円) ----
-    c.fillStyle = body;
-    c.beginPath();
-    c.ellipse(0, -66, 21, 24, 0, 0, Math.PI * 2);
-    c.fill();
-
-    // ---- エプロン(キャラ別3色縞) ----
-    c.save();
-    c.beginPath();
-    c.rect(-17, -82, 34, 30);
-    c.clip();
-    ch.apron.forEach((col, i) => {
-      c.fillStyle = ink(col);
-      c.fillRect(-17 + i * (34 / 3), -82, 34 / 3 + 1, 30);
+    // キャラクター
+    game.fighters.forEach((f, i) => {
+      let dt = live * slowmo;
+      if (game.freeze > 0) dt = game.freezeActor === f ? live : 0;
+      else if (game.hitStop > 0 && game.mode !== "end") dt = 0;
+      else if (game.stopFrames > 0 && game.stopOwner !== f) dt = 0;
+      this.drawFighter(game, f, i, dt, live);
     });
-    c.restore();
-    // エプロン紐
-    c.strokeStyle = ink("#fff");
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(-12, -82); c.lineTo(-18, -90);
-    c.moveTo(12, -82); c.lineTo(18, -90);
-    c.stroke();
+    for (const [k, c] of this.pool) if (!this.slots.includes(c) && c.group.visible) c.setVisible(false);
 
-    // ---- 腕 ----
-    const drawArm = (hx, hy, lw = 10) => {
-      c.strokeStyle = body;
-      c.lineWidth = lw;
-      c.beginPath();
-      c.moveTo(12, -84);
-      c.quadraticCurveTo((12 + hx) / 2 + 4, (hy - 84) / 2, hx, hy);
-      c.stroke();
-      c.fillStyle = skin;
-      c.beginPath(); c.arc(hx, hy, lw * 0.62, 0, Math.PI * 2); c.fill();
+    this.updateBig(game, live);
+    this.fx.syncShots(game.projectiles, (x, y) => toWorld(x, y, 0.05), this.time, stopped || game.freeze > 0);
+    this.fx.update(game.freeze > 0 || !stopped ? live * slowmo : live * 0.6, game.hitStop > 0 && game.mode === "fight" ? live * 0.25 : live * slowmo);
+    this.stage.tick(this.time, stopped ? 0 : live * slowmo);
+
+    this.direct(game, live, fx);
+    this.updateScreen(game, live, fx);
+    this.post.comp.render(real);
+  }
+
+  drawFighter(game, f, i, dt, live) {
+    const c = this.character(f.charId, i), v = this.vis[i];
+    if (this.slots[i] !== c) { this.slots[i]?.setVisible(false); this.slots[i] = c; c.setVisible(true); c.resetSoft(); }
+    c.setVisible(true);
+    c.shared.uAlt.value = i === 1 && game.fighters[0].charId === f.charId ? 1 : 0;
+    const ex = {}, side = i === 0 ? 1 : -1;
+    // 60分の1秒ごとの位置を、表示の瞬間に合わせて補間する
+    const running = game.advanced && !game.paused && game.hitStop === 0 && game.freeze === 0 && (game.stopFrames === 0 || game.stopOwner === f) && game.mode === "fight";
+    const al = running && f.px !== null && Math.abs(f.x - f.px) < 60 ? Math.min(1, (game.acc || 0) * 60) : 1;
+    ex.alpha = al;
+    let x = wx(f.px === null ? f.x : f.px + (f.x - f.px) * al), y = (f.py + (f.y - f.py) * al) * S, z = 0, yaw = f.facing * Math.PI * 0.47;
+
+    if (game.mode === "title" || game.mode === "help") { ex.cue = "show"; ({ x, z } = this.titleSpot(i)); y = 0; yaw = side * 0.42; }
+    else if (game.mode === "result" || (game.mode === "end" && game.endSteps > 96)) { if (f.state !== State.KO && this.winner(game) !== 1 - i) { if (!v.laughed) { v.laughed = true; this.audio?.laugh(f.charId); } ex.cue = "win"; yaw = f.facing * 0.75; } }
+    else if (game.mode === "fight" && game.introSteps < game.introLength - 72 && game.round === 1 && !game.practice) { ex.cue = "show"; yaw = f.facing * 0.6; ex.face = game.introSteps % 105 > 40 ? "fierce" : "calm"; }
+    if (game.freeze > 0 && game.freezeActor === f) { ex.cue = "cast"; yaw = f.facing * 0.95; ex.face = game.freeze > 30 ? "shut" : "shout"; }
+
+    // KO: 山なりに吹き飛んで倒れる
+    if (f.state === State.KO) {
+      v.koT += dt * (game.mode === "end" ? 1 : 0.5);
+      const u = Math.min(1, v.koT / 0.55), back = -f.facing;
+      ex.air = u < 0.72;
+      x = Math.max(-8.4, Math.min(8.4, x + back * 1.5 * Math.min(1, v.koT / 0.7))); y = Math.max(0, Math.sin(Math.PI * Math.min(1, u * 1.02)) * 0.85 + (v.koT > 0.55 && v.koT < 0.8 ? Math.sin((v.koT - 0.55) / 0.25 * Math.PI) * 0.13 : 0));
+      if (u >= 1 && !v.landed) { v.landed = true; this.fx.dust(new THREE.Vector3(x, 0.1, 0), 10); this.audio?.play("fall"); c.squashV -= 3; this.fx.word("ドサッ", new THREE.Vector3(x, 0.9, 0.3), { size: 0.7, color: "#e8d8c4" }); this.shake = Math.max(this.shake, 6); }
+    } else { v.koT = 0; v.landed = false; }
+
+    const hold = game.hitStop > 0 && game.mode === "fight";
+    if (hold && f.state === State.HIT_STUN) x += (game.hitStop % 2 ? 1 : -1) * 0.012 * Math.min(6, game.hitStop); // 細かい震えを減衰させる
+    // つるの瞬間移動: 途中だけ姿が消える
+    const gone = f.state === State.VANISH && f.stateTimer > 4 && f.stateTimer < WARP_FRAMES - 4 && game.freeze === 0;
+    if (gone !== !!v.gone) { v.gone = gone; this.puff(f); if (!gone) c.resetSoft(); }
+    c.setVisible(!gone);
+    v.stepT += dt;
+    // 足音
+    if (f.state === State.WALK && game.mode === "fight") { const n = Math.floor((v.stepT * WALK_RATE) / Math.PI); if (n !== v.foot) { v.foot = n; this.audio?.play("step"); } }
+    const g = choosePose(f, f.charId, v.stepT, ex);
+    c.breath = 0;
+    c.setFace(g.face);
+    let dy = yaw - c.yaw; if (Math.abs(dy) > 9 || this.cam.cut) c.yaw = yaw; else c.yaw += dy * (1 - Math.exp(-(ex.cue ? 12 : 22) * dt));
+    c.group.position.set(x, y, z); c.group.rotation.y = c.yaw;
+    const face = ex.cue && Math.abs(c.yaw) < 1.2 && !(game.freeze > 0) ? (i === 0 || game.mode !== "title" ? f.facing : -1) : f.facing;
+    if (!v.init) { c.snap(g.pose, face); v.init = true; }
+    // ヒットストップ中も、当たった形へ入りきるまでは動かす(当たり負けの形がはっきり見える)
+    else if (dt > 0) c.animate(g, face, dt);
+    else if (hold && g.clip) c.animate(g, face, live);
+    c.leanCane(!f.move && [State.IDLE, State.WALK, State.LAND].includes(f.state) && ex.cue !== "win" && ex.cue !== "cast", dt || 0.001);
+    this.trailFx(f, c, g, v, dt, face);
+    c.stretch(dt || (hold ? live * 0.5 : 0));
+    if (c.props.scissors) {
+      const fr = f.attackFrame, cut = f.state === State.ATTACK && f.moveId === "heavy", tgt = cut ? (fr < 13 ? 0.52 : 0.02) : f.moveId === "counterStrike" ? 0.03 : f.state === State.COUNTER ? 0.5 : ex.cue === "win" ? 0.3 : 0.1 + Math.max(0, Math.sin(this.time * 2.2)) ** 6 * 0.14;
+      v.open = damp(v.open ?? 0.2, tgt, 26, dt); c.props.scissors.userData.open(v.open);
+    }
+    const w = Math.sin(this.time * 0.7) * 0.5 + 0.9;
+    c.update(dt || (hold ? live * 0.25 : 0), [w, 0, Math.sin(this.time * 1.1) * 0.5]);
+    // 被弾の白抜き・知恵袋構えの金色
+    if (live > 0 && f.flash > 0) f.flash -= live * 60;
+    const parry = f.counterWindowActive, sh = c.shared;
+    sh.uFlashColor.value.set(parry || f.state === State.CAST ? "#ffcf5a" : "#fff6e6");
+    sh.uFlash.value = f.flash > 3 ? 0.8 : parry ? 0.35 + 0.2 * Math.sin(this.time * 40) : f.state === State.CAST ? 0.12 + 0.1 * Math.sin(this.time * 20) : 0;
+    this.motionFx(game, f, i, c, v, dt);
+  }
+
+  // 振りの速い区間だけ、コマの間も細かく補って軌跡を描く
+  trailFx(f, c, g, v, dt, face) {
+    const tr = f.move && TRAIL_OF[moveType(f.charId, f.moveId)], spec = tr && [tr[0], f.moveId === "counterStrike" || f.moveId.startsWith("super") ? "#ffd36b" : TRAIL_COLOR[f.charId], tr[1]];
+    const S0 = f.move?.startupFrames, on = spec && g.clip && g.time > S0 - (S0 > 10 ? 4 : 3) && g.time < S0 + f.move.activeFrames + 3 && f.state !== State.KO;
+    if (!on) { if (v.trail) { v.trail.done = true; v.trail = null; } v.trailT = null; return; }
+    if (!v.trail || v.trailId !== f.attackId) { if (v.trail) v.trail.done = true; v.trail = this.fx.trail(spec[1], spec[2]); v.trailId = f.attackId; v.trailT = Math.max(0, g.time - 1); }
+    if (dt <= 0 || g.time <= v.trailT) return;
+    const A = new THREE.Vector3(), Z = new THREE.Vector3(), keep = c.cur, n = Math.min(10, Math.max(2, Math.ceil((g.time - v.trailT) * 5)));
+    for (let q = 1; q <= n; q++) {
+      const p = sampleClip(g.keys, v.trailT + ((g.time - v.trailT) * q) / n, g.lead);
+      c.cur = face < 0 ? mirrorPose(p) : p;
+      c.solve(); c.weapon(spec[0], face, A, Z); v.trail.add(A, Z);
+    }
+    c.cur = keep; c.solve(); v.trailT = g.time;
+  }
+
+  // 状態の変わり目で残像・土煙を出す
+  motionFx(game, f, i, c, v, dt) {
+    if (dt <= 0) return;
+    const at = new THREE.Vector3(wx(f.x), f.y * S, 0), d = f.facing;
+    if (f.attackId !== v.attackId || !f.move) { v.attackId = f.attackId; v.swung = false; }
+    const pan = (wx(f.x) - this.cam.t.x) / 6, slow = f.move && f.move.startupFrames > 10, type = f.moveId && moveType(f.charId, f.moveId);
+    if (f.move && !v.swung && f.attackFrame >= f.move.startupFrames - (slow ? 5 : 4) && f.moveId !== "special") { v.swung = true; this.audio?.swing(type, f.charId, pan); }
+    if ((type === "overhead" || type === "stomp" || type === "tackle") && f.attackFrame === f.move.startupFrames + 1 && v.stomp !== f.attackId) { v.stomp = f.attackId; this.fx.dust(at.clone().setY(0.1).add(new THREE.Vector3(d * 0.7, 0, 0)), 5); this.shake = Math.max(this.shake, 3.5); if (f.moveId === "superQuake") { this.audio?.play("quake"); this.shake = 14; this.fx.quake(at.x, d); } }
+    if (f.state !== v.state) {
+      if (f.state === State.VANISH) this.audio?.play("vanish");
+      if ([State.LAND, State.DASH, State.BACKDASH].includes(f.state)) this.fx.dust(at.clone().setY(0.1), 4, f.state === State.DASH ? -d : 0);
+      if (f.state === State.LAND) { c.squashV -= 4.2; this.audio?.play("land"); }
+      if (f.state === State.DASH || f.state === State.BACKDASH) this.audio?.play("dash");
+      if ((v.state === State.IDLE || v.state === State.WALK || v.state === State.DASH) && f.state === State.JUMP) { this.fx.dust(at.clone().setY(0.1), 3); c.squashV += 3.4; this.audio?.play("jump"); }
+      v.state = f.state;
+    }
+    // 吹き飛ばされて着地したら土煙
+    if (f.state === State.HIT_STUN) { if (f.y > 4) v.air = true; else if (v.air) { v.air = false; this.fx.dust(at.clone().setY(0.1), 6, -d); c.squashV -= 3; this.audio?.play("land"); } else if (Math.abs(f.kbVx) > 2 && Math.random() < 0.3) this.fx.dust(at.clone().setY(0.08), 1, -d); } else v.air = false;
+    if (f.state === State.CAST && Math.random() < 0.6) this.fx.spark(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.1, (Math.random() - 0.5) * 0.8)), 1, 0.3, "#ffcf5a", 0, -5);
+    if (f.canKnowL() && f.state !== State.KO && Math.random() < 0.16) this.fx.spark(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, 0.2, 0)), 1, 0.2, "#ffcf5a", 0, -3);
+  }
+
+  // 大鋏・砂時計・時輪
+  updateBig(game, dt) {
+    const m = this.fx.bigMats, b = this.big, big = this.fx.big;
+    if (b) {
+      b.t += dt; const f = b.f, d = f.facing;
+      const struck = game.freeze === 0 && f.state === State.COUNTER_STRIKE && f.attackFrame >= f.move.startupFrames - 1;
+      if ((struck || (game.freeze === 0 && f.state !== State.COUNTER_STRIKE)) && b.shut < 0) b.shut = 0;
+      if (b.shut >= 0) b.shut += dt;
+      const s = Math.max(0, b.shut), inn = Math.min(1, b.t / 0.35), k = 1 - (1 - inn) ** 3, snap = Math.min(1, s / 0.07);
+      big.visible = true;
+      big.position.set(wx(f.x) - d * (1.7 - k * 0.7 - snap * 1.5), 1.75, -0.75);
+      big.rotation.set(0, 0, -d * (Math.PI / 2 - (1 - k) * 0.9));
+      big.userData.open(0.05 + k * 0.42 * (1 - snap));
+      const o = k * (s > 0.16 ? Math.max(0, 1 - (s - 0.16) / 0.3) : 1) * 0.9; for (const x of Object.values(m)) x.opacity = o;
+      if (s > 0.5) { this.big = null; big.visible = false; }
+    }
+    const F = this.fxState, dial = this.fx.dial, hg = this.fx.hg, caster = game.fighters.find((f) => f.state === State.CAST), on = game.stopFrames > 0;
+    const own = on ? game.stopOwner : caster, target = on ? 0.95 : caster ? (caster.stateTimer / CAST_FRAMES) * 0.7 : 0;
+    dial.material.opacity = damp(dial.material.opacity, target, 12, dt);
+    if (own) { dial.position.x = game.freeze > 0 || caster ? wx(own.x) : dial.position.x; dial.scale.setScalar(on ? 1.35 : 0.65); }
+    dial.rotation.z = on ? Math.round((game.stopFrames / STOP_FRAMES) * 24) / 24 * Math.PI : -this.time * 2;
+    const ho = game.freeze > 0 && on ? 1 : 0; this.hgO = damp(this.hgO || 0, ho, 10, dt); hg.visible = this.hgO > 0.02;
+    if (hg.visible && this.stopOwner) { hg.position.set(wx(this.stopOwner.x) - this.stopOwner.facing * 0.9, 2.0, -1.5); hg.scale.setScalar(1.9 * (0.6 + this.hgO * 0.4)); const u = 1 - game.freeze / 62; hg.rotation.set(0.12, this.time * 0.6, Math.PI * (1 - (1 - Math.min(1, u * 1.6)) ** 3)); for (const x of Object.values(this.fx.hgMats)) x.opacity = this.hgO * 0.65; this.fx.hgMats.glass.opacity *= 0.3; }
+  }
+
+  winner(game) { const o = game.mode === "result" ? game.wins[0] - game.wins[1] : { win: 1, lose: -1 }[game.pendingOutcome] || 0; return o > 0 ? 0 : o < 0 ? 1 : -1; }
+  titleSpot(i) { const s = i === 0 ? -1 : 1; return this.portrait ? { x: s * 0.52, z: i * -0.35 } : { x: 1.0 + s * 0.8, z: i * -0.3 }; }
+
+  // ---- カメラ ----
+  direct(game, dt, fx) {
+    const c = this.cam, [a, b] = game.fighters, p = new THREE.Vector3(), t = new THREE.Vector3(), por = this.portrait;
+    let fov = por ? 56 : 34, k = 6, shot = game.mode;
+    const T = this.time, close = (f, az, dist, h, ly, off = 0) => { const x = wx(f.x), d = dist * (por ? 1.3 : 1); const tall = { akemi: 1.02, toki: 1.03, baba: 0.97, hachi: 0.98, tsuru: 0.76 }[f.charId]; t.set(x + off * (por ? 0 : 1), ly * tall + f.y * S, 0); p.set(x + f.facing * Math.sin(az) * d, h * tall + f.y * S, Math.cos(az) * d); fov = por ? 44 : 30; };
+    const wide = () => {
+      const x = (wx(a.x) + wx(b.x)) / 2, sep = Math.abs(wx(a.x) - wx(b.x)), hi = Math.max(a.y, b.y) * S;
+      const tn = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * this.camera.aspect;
+      const yaw = por ? Math.min(0.9, 0.12 + sep * 0.11) : Math.sin(T * 0.23) * 0.035 - x * 0.012;
+      const need = (sep / 2 * Math.cos(yaw) + (por ? 0.8 : 1.0)) / tn + Math.sin(Math.abs(yaw)) * sep * (por ? 0.22 : 0.5);
+      const d = Math.max(por ? 5.0 : 5.3, need) + Math.max(0, hi - 0.35) * 0.9;
+      t.set(x, (por ? 1.0 : 0.92 + d * 0.072) + hi * 0.42, 0); const F = this.fxState, pz = F.punch * 0.13;
+      p.set(x + Math.sin(yaw) * d * (1 - pz), 1.15 + d * (por ? 0.045 : 0.055) + hi * 0.2, Math.cos(yaw) * d * (1 - pz));
+      t.x += F.punchDir * F.punch * 0.22;
     };
+    if (game.mode === "title" || game.mode === "help") {
+      const s = Math.sin(T * 0.25);
+      if (por) { fov = 40; t.set(0, 0.42, 0); p.set(s * 0.6, 0.8, 6.9); } else { fov = 30; t.set(0.15, 1.12, 0); p.set(0.1 + s * 0.7, 0.85, 5.6); }
+      k = 3;
+    } else if (game.mode === "result" || (game.mode === "end" && game.endSteps > 96)) {
+      const w = this.winner(game), f = game.fighters[Math.max(0, w)];
+      if (w < 0) wide(); else { close(f, 0.45 + Math.sin(T * 0.3) * 0.12, 3.3, 0.95, 1.32, f.facing * 0.45); shot = "win" + w; }
+      k = 2.5;
+    } else if (game.mode === "fight" && game.round === 1 && !game.practice && game.introSteps < 140) {
+      const i = game.introSteps < 70 ? 0 : 1, u = (game.introSteps % 70) / 70;
+      close(game.fighters[i], 0.75 - u * 0.4, 3.0 - u * 0.35, 0.75 + u * 0.35, 1.32, game.fighters[i].facing * 0.5); shot = "intro" + i; k = 9;
+    } else if (game.freeze > 0 && game.freezeActor) {
+      const f = game.freezeActor, u = 1 - game.freeze / 60;
+      if (f.char.knowl === "stop") close(f, 0.5 - u * 0.75, 4.0 - u * 0.5, 0.45 + u * 0.5, 1.45, -f.facing * 0.15); else close(f, 0.95 - u * 0.6, 2.7 + u * 0.5, 0.8, 1.35, f.facing * 0.35);
+      shot = "freeze"; k = 14;
+    } else if (game.mode === "end" && game.endSteps < 58 && game.fighters.some((f) => f.state === State.KO)) {
+      const f = game.fighters.find((q) => q.state === State.KO), u = game.endSteps / 58, x = wx(f.x) - f.facing * 0.6;
+      t.set(x, 1.0, 0); p.set(x + f.facing * (2.6 - u * 1.5), 0.5 + u * 0.4, 4.4 * (por ? 1.4 : 1)); fov = por ? 50 : 34; shot = "ko"; k = 8;
+    } else { wide(); shot = "fight"; k = this.fxState.punch > 0.2 ? 22 : 9; }
 
-    let hx = 26, hy = -70; // 通常: 軽く下ろす
-    if (st === State.GUARD || st === State.GUARD_STUN) {
-      hx = 34; hy = -108;
-    } else if (attacking) {
-      if (active) { hx = f.moveId === "air" ? 44 : 42; hy = f.moveId === "heavy" ? -60 : -92; }
-      else if (windup) { hx = f.moveId === "heavy" ? 10 : 24; hy = f.moveId === "heavy" ? -130 : -100; }
-      else { hx = 30; hy = -80; }
-    } else if (st === State.COUNTER) {
-      const wig = Math.sin(t * 14) * 4;
-      hx = 36 + wig; hy = -120 + wig * 0.4;
-    } else if (st === State.CAST) {
-      hx = 34; hy = -140; // 両手を掲げる構え
-    } else if (st === State.HIT_STUN) {
-      hx = -18; hy = -96;
-    } else if (st === State.JUMP || st === State.LAND) {
-      hx = 30; hy = -60;
-    }
-    drawArm(hx, hy);
-    // 反対の腕(ガード・構え時のみ見せる)
-    if (st === State.GUARD || st === State.GUARD_STUN || st === State.CAST) {
-      c.strokeStyle = body;
-      c.lineWidth = 9;
-      c.beginPath();
-      c.moveTo(-12, -82);
-      c.lineTo(-30, st === State.CAST ? -120 : -100);
-      c.stroke();
-    }
-
-    // ---- 頭 ----
-    c.fillStyle = skin;
-    c.beginPath(); c.arc(3, -102, 15, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(-14, -98, 5, 0, Math.PI * 2); c.fill(); // 横髪/耳
-
-    // 髪型(キャラ別)
-    if (isToki) {
-      // 大きな丸い髪+後ろの房
-      c.fillStyle = hair;
-      c.beginPath(); c.arc(-2, -122, 18, Math.PI * 0.9, Math.PI * 2.1); c.fill();
-      c.beginPath(); c.arc(8, -134, 15, Math.PI, Math.PI * 2); c.fill();
-      c.strokeStyle = hair;
-      c.lineWidth = 5;
-      c.beginPath(); c.moveTo(-16, -118); c.quadraticCurveTo(-24, -100, -20, -88); c.stroke();
-    } else {
-      // 白髪リーゼント: 頭頂+後ろ髪+白い筋
-      c.fillStyle = hair;
-      c.beginPath(); c.arc(-2, -126, 16, Math.PI * 0.95, Math.PI * 2.05); c.fill();
-      c.fillRect(-17, -128, 5, 14);
-      c.fillRect(10, -128, 5, 14);
-      c.strokeStyle = "#bbb";
-      c.lineWidth = 2;
-      c.beginPath(); c.moveTo(-8, -134); c.quadraticCurveTo(2, -142, 16, -132); c.stroke();
-    }
-
-    // 顔
-    if (st === State.KO) {
-      c.strokeStyle = ink(COL.ink);
-      c.lineWidth = 2;
-      for (const ex of [8, 14]) {
-        c.beginPath();
-        c.moveTo(ex - 2, -106); c.lineTo(ex + 2, -102);
-        c.moveTo(ex + 2, -106); c.lineTo(ex - 2, -102);
-        c.stroke();
-      }
-    } else {
-      c.fillStyle = ink(COL.ink);
-      c.beginPath(); c.arc(10, -103, isToki ? 2.6 : 2, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = ink("#555");
-      c.lineWidth = 1.6;
-      c.beginPath(); c.moveTo(6, -110); c.lineTo(16, isToki ? -111 : -107); c.stroke();
-    }
-    // 鼻・口
-    c.strokeStyle = ink("#c48a6a");
-    c.lineWidth = 1.6;
-    c.beginPath(); c.moveTo(16, -97); c.lineTo(19, -94); c.stroke();
-    c.strokeStyle = ink("#8a3b30");
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(8, -91);
-    c.quadraticCurveTo(13, st === State.HIT_STUN ? -87 : -89, 18, -91);
-    c.stroke();
-
-    // ---- 状態エフェクト ----
-    if (st === State.GUARD || st === State.GUARD_STUN) {
-      c.strokeStyle = COL.blue;
-      c.lineWidth = 5;
-      c.beginPath();
-      c.arc(10, -80, 46, -Math.PI * 0.7, Math.PI * 0.5);
-      c.stroke();
-    }
-    if (st === State.COUNTER && f.counterWindowActive) {
-      // 受付中: 金色の予告(構え自体は青系)
-      c.fillStyle = COL.gold;
-      c.font = "900 20px sans-serif";
-      c.textAlign = "center";
-      c.fillText("✦", hx + 10, hy - 14);
-    }
-    if (st === State.CAST) {
-      // 時止め構え: 金の時計エフェクト
-      c.fillStyle = COL.gold;
-      c.beginPath(); c.arc(hx, hy - 16, 10, 0, Math.PI * 2); c.fill();
-      c.fillStyle = COL.ink;
-      c.fillRect(hx - 1, hy - 24, 2, 8);
-      c.fillRect(hx - 1, hy - 16, 5, 2);
-    }
-    if (st === State.COUNTER_STRIKE && active) {
-      // 返しの斬撃エフェクト
-      c.strokeStyle = "rgba(232,185,87,0.9)";
-      c.lineWidth = 4;
-      c.beginPath();
-      c.arc(30, -80, 34, -0.9, 0.5);
-      c.stroke();
-    }
-
-    c.restore();
-
-    // 被弾フラッシュ
-    if (flash > 0 && fx) {
-      c.save();
-      c.globalAlpha = flash * 0.5;
-      c.fillStyle = "#fff";
-      c.fillRect(cx - 26, feetY - BODY_H, 52, BODY_H);
-      c.restore();
-      f.flash--;
-    }
-
-    // 名前(足元)
-    c.font = "bold 15px sans-serif";
-    c.textAlign = "center";
-    c.lineWidth = 3;
-    c.strokeStyle = "#fff";
-    c.strokeText(`${f.name} ${ch.name}`, cx, feetY + 22);
-    c.fillStyle = COL.ink;
-    c.fillText(`${f.name} ${ch.name}`, cx, feetY + 22);
+    const cut = c.cut || (shot !== c.shot && !(c.shot === "help" || shot === "help") && !(c.shot === "intro1" && shot === "fight"));
+    if (cut) { c.p.copy(p); c.t.copy(t); c.fov = fov; } else { c.p.x = damp(c.p.x, p.x, k, dt); c.p.y = damp(c.p.y, p.y, k, dt); c.p.z = damp(c.p.z, p.z, k, dt); c.t.x = damp(c.t.x, t.x, k + 2, dt); c.t.y = damp(c.t.y, t.y, k, dt); c.t.z = damp(c.t.z, t.z, k, dt); c.fov = damp(c.fov, fov, k, dt); }
+    c.cut = false; c.shot = shot;
+    this.camera.position.copy(c.p); this.camera.fov = c.fov; this.camera.lookAt(c.t);
+    if (fx && this.shake > 0.1) { const s = this.shake * 0.011; this.camera.position.x += (Math.random() - 0.5) * s * 2; this.camera.position.y += (Math.random() - 0.5) * s * 2; this.camera.rotation.z += -this.fxState.punchDir * this.fxState.punch * 0.02 + (Math.random() - 0.5) * s * 0.35; }
+    this.shake = damp(this.shake, 0, 9, dt);
+    this.camera.updateProjectionMatrix();
+    const key = this.stage.key; key.target.position.set(c.t.x, 0, 0); key.position.set(c.t.x - 8, 12, 9.9);
   }
 
-  // ---- エフェクト ----
-  drawParticles(c) {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life++;
-      if (p.life >= p.max) { this.particles.splice(i, 1); continue; }
-      p.x += p.vx / 60;
-      p.y += p.vy / 60;
-      p.vy += 300 / 60;
-      const a = 1 - p.life / p.max;
-      c.globalAlpha = a;
-      c.fillStyle = p.color;
-      if (p.star) {
-        c.save();
-        c.translate(p.x, p.y);
-        c.rotate(p.life * 0.3);
-        const s = p.size;
-        c.beginPath();
-        c.moveTo(0, -s); c.lineTo(s * 0.3, -s * 0.3);
-        c.lineTo(s, 0); c.lineTo(s * 0.3, s * 0.3);
-        c.lineTo(0, s); c.lineTo(-s * 0.3, s * 0.3);
-        c.lineTo(-s, 0); c.lineTo(-s * 0.3, -s * 0.3);
-        c.closePath();
-        c.fill();
-        c.restore();
-      } else {
-        c.beginPath();
-        c.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        c.fill();
-      }
-      c.globalAlpha = 1;
-    }
+  updateScreen(game, dt, fx) {
+    const F = this.fxState, u = this.post.u;
+    F.r = F.rT > F.r ? Math.min(F.rT, F.r + dt * (0.5 + F.r * 4)) : Math.max(F.rT, F.r - dt * 6);
+    if (F.rT === 0 && F.r <= 0) F.stop = 0;
+    F.radial = damp(F.radial, 0, 9, dt); if (game.hitStop === 0) F.punch = damp(F.punch, 0, 9, dt); F.flash = damp(F.flash, 0, 7, dt); F.impact = Math.max(0, F.impact - dt);
+    F.lines = damp(F.lines, game.freeze > 0 ? 0.85 : 0, game.freeze > 0 ? 12 : 7, dt);
+    u.uT.value = this.time % 100; u.uAspect.value = this.camera.aspect; u.uStop.value = F.stop; u.uR.value = F.r;
+    u.uRadial.value = fx ? F.radial : 0; u.uFlash.value = fx ? F.flash : 0; u.uImpact.value = fx && F.impact > 0 ? 0.55 : 0; u.uLines.value = fx ? F.lines * 0.8 : 0;
   }
 
-  drawPopups(c) {
-    c.textAlign = "center";
-    for (let i = this.popups.length - 1; i >= 0; i--) {
-      const p = this.popups[i];
-      p.life++;
-      if (p.life >= p.max) { this.popups.splice(i, 1); continue; }
-      const t = p.life / p.max;
-      const y = p.y - t * 50;
-      const pop = t < 0.15 ? 0.6 + (t / 0.15) * 0.6 : 1.2 - (t - 0.15) * 0.3;
-      c.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
-      c.font = `900 ${Math.round(p.size * pop)}px sans-serif`;
-      c.lineWidth = 5;
-      c.strokeStyle = "#fff";
-      c.strokeText(p.text, p.x, y);
-      c.fillStyle = p.color;
-      c.fillText(p.text, p.x, y);
-      c.globalAlpha = 1;
-    }
-  }
-
-  // ---- HUD(参照版: 体力バー+ゲージバー) ----
-  drawHUD(c, game) {
-    const [p1, p2] = game.fighters;
-
-    const hud = (f, x, alignRight) => {
-      const w = 360;
-      const ch = f.char;
-      const label = `${f.name} ${ch.name}　体力${Math.ceil(f.hp)}`;
-      c.font = "bold 15px sans-serif";
-      c.textAlign = "left";
-      c.lineWidth = 3;
-      c.strokeStyle = "#fff";
-      c.strokeText(label, x, 40);
-      c.fillStyle = COL.ink;
-      c.fillText(label, x, 40);
-
-      // 体力バー
-      c.fillStyle = COL.ink;
-      c.fillRect(x, 48, w, 24);
-      const hpRatio = f.hp / ch.maxHp;
-      c.fillStyle = COL.red;
-      const fw = (w - 6) * hpRatio;
-      if (alignRight) c.fillRect(x + w - 3 - fw, 51, fw, 18);
-      else c.fillRect(x + 3, 51, fw, 18);
-
-      // 知恵袋ゲージ
-      c.fillStyle = COL.ink;
-      c.fillRect(x, 80, w, 16);
-      const gRatio = f.gauge / GAUGE_MAX;
-      const gw = (w - 6) * gRatio;
-      const full = f.canKnowL();
-      c.fillStyle = full ? COL.gold : COL.blue;
-      if (alignRight) c.fillRect(x + w - 3 - gw, 83, gw, 10);
-      else c.fillRect(x + 3, 83, gw, 10);
-
-      // ゲージ状態テキスト
-      c.font = "bold 13px sans-serif";
-      const gText = `BBA ${Math.floor(f.gauge)}/${GAUGE_MAX}${full ? "　知恵袋OK" : ""}`;
-      c.textAlign = alignRight ? "right" : "left";
-      c.strokeText(gText, alignRight ? x + w : x, 110);
-      c.fillStyle = full ? COL.red : COL.ink;
-      c.fillText(gText, alignRight ? x + w : x, 110);
-    };
-
-    hud(p1, 30, false);
-    hud(p2, VIEW_W - 30 - 360, true);
-
-    // タイマー
-    const t = Math.max(0, Math.ceil(game.timer));
-    c.font = "900 44px sans-serif";
-    c.textAlign = "center";
-    c.lineWidth = 5;
-    c.strokeStyle = "#fff";
-    c.strokeText(String(t), VIEW_W / 2, 58);
-    c.fillStyle = t <= 10 ? COL.red : COL.ink;
-    c.fillText(String(t), VIEW_W / 2, 58);
-
-    // 知恵袋ヒント
-    const hint = p1.state === State.COUNTER
-      ? (p1.counterWindowActive ? "受け流し!" : "構え中…")
-      : p1.state === State.CAST ? "時を操る…" : "";
-    if (hint) {
-      c.font = "bold 15px sans-serif";
-      c.textAlign = "left";
-      c.lineWidth = 3;
-      c.strokeStyle = "#fff";
-      c.strokeText(hint, 30, 130);
-      c.fillStyle = p1.counterWindowActive ? COL.gold : COL.blue;
-      c.fillText(hint, 30, 130);
-    }
-  }
-
-  drawMsg(c, game) {
-    if (game.msgT <= 0 || !game.msg) return;
-    const t = game.msgT / 60;
-    c.globalAlpha = Math.min(1, t * 3);
-    c.font = "900 38px sans-serif";
-    c.textAlign = "center";
-    c.lineWidth = 7;
-    c.strokeStyle = "#fff";
-    c.strokeText(game.msg, VIEW_W / 2, 250);
-    c.fillStyle = COL.red;
-    c.fillText(game.msg, VIEW_W / 2, 250);
-    c.globalAlpha = 1;
-  }
-
-  drawDebug(c, game) {
-    for (const f of game.fighters) {
-      const draw = (r, color) => {
-        if (!r) return;
-        c.strokeStyle = color;
-        c.lineWidth = 2;
-        c.strokeRect(r.x, r.y, r.w, r.h);
-      };
-      draw(f.bodyRect, "lime");
-      draw(f.hurtRect, "orange");
-      draw(f.attackRect, "red");
-    }
-  }
-
-  drawBanner(c, game) {
-    if (!game.banner) return;
-    c.textAlign = "center";
-    c.font = "900 58px sans-serif";
-    const txt = game.banner.text;
-    const w = c.measureText(txt).width + 70;
-    c.fillStyle = "rgba(36,54,75,0.85)";
-    c.fillRect(VIEW_W / 2 - w / 2, 195, w, 86);
-    c.strokeStyle = game.banner.color || "#fff";
-    c.lineWidth = 4;
-    c.strokeRect(VIEW_W / 2 - w / 2, 195, w, 86);
-    c.fillStyle = game.banner.color || "#fff";
-    c.fillText(txt, VIEW_W / 2, 258);
+  // 処理落ちが続くときだけ解像度とブルームを下げる
+  autoQuality(raw, game) {
+    if (game.mode !== "fight" || game.paused || raw > 0.25) return;
+    this.slow = this.slow * 0.98 + raw * 0.02;
+    this.qT = (this.qT || 0) + raw;
+    if (this.qT < 2.5 || this.slow < 0.024) return;
+    this.qT = 0;
+    if (this.quality > 0.55) { this.quality -= 0.15; const cut = this.cam.cut; this.resize(); this.cam.cut = cut; }
+    else if (this.post.bloom.enabled) this.post.bloom.enabled = false;
+    else if (this.gl.shadowMap.autoUpdate && this.stage.key.shadow.mapSize.x > 1024) { this.stage.key.shadow.mapSize.set(1024, 1024); this.stage.key.shadow.map?.dispose(); this.stage.key.shadow.map = null; }
   }
 }

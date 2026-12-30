@@ -1,4 +1,4 @@
-import { MOVES } from "./data/moves.js";
+import { movesOf, CHAINS, COMMANDS } from "./data/moves.js";
 import { CHARS } from "./data/chars.js";
 import {
   STEP,
@@ -18,11 +18,22 @@ import {
   COUNTER_WINDOW,
   COUNTER_FAIL_RECOVERY,
   COUNTER_INTERRUPT_STUN,
+  DASH_FRAMES,
+  DASH_SPEED,
+  BACKDASH_FRAMES,
+  BACKDASH_SPEED,
+  SPECIAL_COOLDOWN,
+  JUGGLE_LAUNCH,
+  AIR_HIT_VY,
+  DOWN_FRAMES,
+  WARP_FRAMES,
 } from "./config.js";
 
 export const State = {
   IDLE: "idle",
   WALK: "walk",
+  DASH: "dash",
+  BACKDASH: "backdash",
   JUMP: "jump",
   LAND: "land",
   ATTACK: "attack",
@@ -32,6 +43,8 @@ export const State = {
   COUNTER: "counter",
   COUNTER_STRIKE: "counterStrike",
   CAST: "cast",
+  DOWN: "down",
+  VANISH: "vanish",
   KO: "ko",
 };
 
@@ -42,11 +55,14 @@ export class Fighter {
     this.name = name;
     this.char = CHARS[charId] || CHARS.baba;
     this.charId = this.char.id;
+    this.moves = movesOf(this.charId);
     this.reset();
   }
 
   reset() {
     this.x = 0;
+    this.px = null; // 描画の補間用: 1ステップ前の位置
+    this.py = 0;
     this.y = 0; // 地面からの高さ(px)
     this.vy = 0;
     this.vx = 0;
@@ -62,6 +78,20 @@ export class Fighter {
     this.attackId = 0;
     this.attackHasHit = false;
     this.kbVx = 0;
+    this.walkDir = 0; // 描画用: 前進(+1)/後退(-1)
+    this.dashDir = 0;
+    this.cooldown = 0; // 飛び道具の再使用待ち
+    this.buffer = null; // 連携の先行入力
+    this.fireTrigger = false; // 飛び道具発射をgameへ通知
+    this.comboTaken = 0; // 連続で受けている回数
+    this.connected = false; // 今の技が一度でも当たったか(連携の条件)
+    this.juggled = false; // 浮かされている(着地でダウン)
+    this.bounce = false; // 叩きつけられた(一度弾む)
+    this.chase = false; // 打ち上げた相手を追うジャンプ
+    this.hangUsed = 0;
+    this.route = []; // 当てた技の並び(名前つきコンボの判定)
+    this.landed = null; // 描画用: このステップで叩きつけられた
+    this.lastHit = null; // 描画用: 直前に受けた技
     this.counterPhase = 0;
     this.castTrigger = false; // CAST終了をgameへ通知するフラグ
     this.flash = 0;
@@ -94,7 +124,7 @@ export class Fighter {
 
   // 攻撃判定矩形。offsetX は身体前端(向き側)から内側への距離。
   get attackRect() {
-    if (!this.move || !this.isAttackActive()) return null;
+    if (!this.move || !this.move.hitbox || !this.isAttackActive()) return null;
     const hb = this.move.hitbox;
     const frontX = this.x + this.facing * 22;
     const start = this.facing === 1
@@ -130,9 +160,16 @@ export class Fighter {
   step(input, opponent) {
     this.stateTimer++;
     this.castTrigger = false;
+    this.fireTrigger = false;
+    this.landed = null;
+    this.superTrigger = false;
+    if (this.cooldown > 0) this.cooldown--;
+    if (this.state !== State.HIT_STUN) { this.comboTaken = 0; this.juggled = false; }
+    if (opponent.state !== State.HIT_STUN && !this.connected) this.route.length = 0;
+    if (this.y === 0 && this.vy <= 0) { this.chase = false; this.hangUsed = 0; }
 
     // 自動で相手の方を向く(攻撃・知恵袋・構え中は向き固定)
-    const locked = [State.ATTACK, State.COUNTER_STRIKE, State.COUNTER, State.CAST, State.KO];
+    const locked = [State.ATTACK, State.COUNTER_STRIKE, State.COUNTER, State.CAST, State.KO, State.DASH, State.BACKDASH, State.DOWN, State.VANISH, State.HIT_STUN];
     if (!locked.includes(this.state)) {
       this.facing = opponent.x >= this.x ? 1 : -1;
     }
@@ -152,8 +189,19 @@ export class Fighter {
         this.y = 0;
         this.vy = 0;
         this.vx = 0;
-        const wasAir = this.state === State.JUMP || (this.state === State.ATTACK && this.moveId === "air");
-        if (wasAir) {
+        const wasAir = this.state === State.JUMP || (this.state === State.ATTACK && this.moveId?.startsWith("air"));
+        if (this.state === State.HIT_STUN && this.bounce) {
+          this.bounce = false; // 地面で弾む
+          this.y = 0.01;
+          this.vy = 6.8;
+          this.landed = "slam";
+        } else if (this.state === State.HIT_STUN && this.juggled) {
+          this.state = State.DOWN;
+          this.stateTimer = 0;
+          this.juggled = false;
+          this.kbVx *= 0.4;
+          this.landed = "down";
+        } else if (wasAir) {
           this.state = State.LAND;
           this.stateTimer = 0;
           this.stunFrames = LAND_FRAMES;
@@ -170,6 +218,7 @@ export class Fighter {
       case State.IDLE:
       case State.WALK: {
         this.state = State.IDLE;
+        this.walkDir = 0;
         if (!input) break;
         const edges = input.edges || [];
         const jumpEdge = edges.includes("jump");
@@ -179,26 +228,52 @@ export class Fighter {
         } else if (input.guard) {
           this.state = State.GUARD;
           this.stateTimer = 0;
+        } else if (edges.includes("special") && this.cooldown === 0) {
+          this.startSpecial();
         } else if (edges.includes("heavy")) {
-          this.startAttack("heavy");
+          this.startAttack(COMMANDS[this.command("heavy", input)]);
         } else if (edges.includes("light")) {
           this.startAttack("light");
         } else if (jumpEdge) {
           this.state = State.JUMP;
           this.stateTimer = 0;
           this.vy = JUMP_VY;
+        } else if (edges.includes("dash") && input.move !== 0) {
+          this.startDash(input.move);
         } else if (input.move !== 0) {
           this.state = State.WALK;
-          this.x += input.move * MOVE_SPEED * STEP;
+          this.walkDir = input.move * this.facing;
+          this.x += input.move * MOVE_SPEED * this.char.speed * STEP;
         }
+        break;
+      }
+      case State.DASH: {
+        const edges = input?.edges || [];
+        this.x += this.dashDir * DASH_SPEED * STEP * (1 - this.stateTimer / DASH_FRAMES * 0.45);
+        // 前ダッシュは攻撃・ガードへつなげられる
+        if (edges.includes("heavy")) this.startAttack("rush");
+        else if (edges.includes("light")) this.startAttack("light");
+        else if (input?.guard) { this.state = State.GUARD; this.stateTimer = 0; }
+        else if (this.stateTimer >= DASH_FRAMES) { this.state = State.IDLE; this.stateTimer = 0; }
+        break;
+      }
+      case State.BACKDASH: {
+        this.x += this.dashDir * BACKDASH_SPEED * STEP * (1 - this.stateTimer / BACKDASH_FRAMES * 0.6);
+        if (this.stateTimer >= BACKDASH_FRAMES) { this.state = State.IDLE; this.stateTimer = 0; }
         break;
       }
       case State.JUMP: {
         // 空中: 左右移動と弱攻撃(空中攻撃)のみ
         if (input) {
           const edges = input.edges || [];
-          if (edges.includes("light")) {
+          if (edges.includes("heavy")) {
+            this.startAttack("airHeavy");
+          } else if (edges.includes("light")) {
             this.startAttack("air");
+          } else if (this.chase) {
+            // 打ち上げた相手へ吸い付くように追う
+            const gap = opponent.x - this.x - this.facing * 62;
+            this.x += Math.max(-7, Math.min(7, gap * 0.2));
           } else {
             this.x += (input.move || 0) * MOVE_SPEED * 0.8 * STEP;
             if (input.guard) {
@@ -218,6 +293,35 @@ export class Fighter {
       case State.ATTACK:
       case State.COUNTER_STRIKE: {
         this.attackFrame++;
+        // 溜めの後半から命中の瞬間までに踏み込む
+        if (this.move.lunge && this.y === 0) {
+          const from = Math.floor(this.move.startupFrames * 0.55), to = this.move.startupFrames;
+          if (this.attackFrame > from && this.attackFrame <= to) this.x += (this.facing * this.move.lunge) / (to - from);
+        }
+        if (this.moveId === "special" && this.attackFrame === this.move.startupFrames) this.fireTrigger = true;
+        // 当たった/ガードさせた攻撃は次の技でキャンセルできる
+        const routes = CHAINS[this.moveId];
+        // 多段技: 決まったフレームでもう一度当たるようになる
+        if (this.move.multi?.includes(this.attackFrame - this.move.startupFrames)) { this.attackHasHit = false; this.multiIndex++; }
+        if (routes) {
+          for (const e of input?.edges || []) {
+            const c = e === "heavy" ? this.command(e, input) : e;
+            if (routes[c]) this.buffer = c;
+          }
+          const multiDone = !this.move.multi || this.multiIndex >= this.move.multi.length;
+          if (this.buffer && this.connected && multiDone && this.attackFrame >= this.move.startupFrames + 3 && (this.attackHasHit || !this.move.multi)) {
+            const next = routes[this.buffer];
+            this.buffer = null;
+            if (next === "jump") {
+              this.move = null; this.moveId = null; this.connected = false;
+              this.state = State.JUMP; this.stateTimer = 0; this.vy = JUMP_VY; this.chase = true;
+              break;
+            }
+            if (next === "super") { if (this.canKnowL()) { this.useKnowL(); this.startSuper(opponent, true); break; } }
+            else if (next !== "special") { this.startAttack(next); break; }
+            else if (this.cooldown === 0) { this.startSpecial(); break; }
+          }
+        }
         const total = this.move.startupFrames + this.move.activeFrames + this.move.recoveryFrames;
         if (this.attackFrame >= total) {
           this.state = this.y > 0 ? State.JUMP : State.IDLE;
@@ -246,9 +350,28 @@ export class Fighter {
         break;
       }
       case State.HIT_STUN: {
-        if (this.stateTimer >= this.stunFrames) {
+        if (this.stateTimer >= this.stunFrames && !(this.juggled && this.y > 0)) {
           this.state = this.y > 0 ? State.JUMP : State.IDLE;
           this.stateTimer = 0;
+        }
+        break;
+      }
+      case State.DOWN: {
+        if (this.stateTimer >= DOWN_FRAMES) { this.state = State.IDLE; this.stateTimer = 0; }
+        break;
+      }
+      case State.VANISH: {
+        // 消えている間は当たらない。中ほどで相手の背後(ただの移動なら前後)へ移る
+        if (this.stateTimer === Math.floor(WARP_FRAMES / 2)) {
+          if (this.vanishTo === "behind") {
+            const side = opponent.x + (opponent.x >= this.x ? 1 : -1) * 66;
+            this.x = side < ARENA_LEFT + 22 || side > ARENA_RIGHT - 22 ? opponent.x - (side - opponent.x) : side;
+          } else this.x += this.dashDir * 150;
+          this.facing = opponent.x >= this.x ? 1 : -1;
+        }
+        if (this.stateTimer >= WARP_FRAMES) {
+          if (this.vanishTo === "behind") this.startAttack("superVanish");
+          else { this.state = State.IDLE; this.stateTimer = 0; }
         }
         break;
       }
@@ -277,22 +400,56 @@ export class Fighter {
     this.x = Math.max(ARENA_LEFT + BODY_W / 2, Math.min(ARENA_RIGHT - BODY_W / 2, this.x));
   }
 
+  // 方向つきの入力名。F=相手側、B=反対側
+  command(e, input) {
+    const rel = (input?.move || 0) * this.facing;
+    return rel > 0 ? `${e}F` : rel < 0 ? `${e}B` : e;
+  }
+
   startAttack(moveId) {
     this.moveId = moveId;
-    this.move = MOVES[moveId];
+    this.move = this.moves[moveId];
+    this.connected = false;
+    this.multiIndex = 0;
     this.state = moveId === "counterStrike" ? State.COUNTER_STRIKE : State.ATTACK;
     this.stateTimer = 0;
     this.attackFrame = 0;
     this.attackId = nextAttackId++;
     this.attackHasHit = false;
+    this.buffer = null;
     this.vx = 0;
+  }
+
+  startSpecial() {
+    this.startAttack("special");
+    this.cooldown = SPECIAL_COOLDOWN;
+  }
+
+  startDash(dir) {
+    this.dashDir = dir;
+    if (this.char.warp) { this.vanishTo = "dash"; this.state = State.VANISH; this.stateTimer = 0; return; }
+    this.state = dir === this.facing ? State.DASH : State.BACKDASH;
+    this.stateTimer = 0;
   }
 
   startKnowL() {
     this.useKnowL();
-    if (this.char.knowl === "stop") {
+    this.startSuper(null, false);
+  }
+
+  // 知恵袋の発動。cancel=連携から出したとき(構えを省く)
+  startSuper(opponent, cancel) {
+    const k = this.char.knowl;
+    this.superTrigger = k !== "stop" && !(k === "parry" && !cancel); // 発動演出をgameへ通知
+    if (k === "rush") this.startAttack("superRush");
+    else if (k === "quake") this.startAttack("superQuake");
+    else if (k === "vanish") { this.vanishTo = "behind"; this.move = null; this.moveId = null; this.state = State.VANISH; this.stateTimer = 0; }
+    else if (k === "parry" && cancel) this.startAttack("counterStrike");
+    else if (k === "stop") {
       this.state = State.CAST;
-      this.stateTimer = 0;
+      this.stateTimer = cancel ? Math.floor(CAST_FRAMES * 0.6) : 0;
+      this.move = null;
+      this.moveId = null;
     } else {
       this.state = State.COUNTER;
       this.stateTimer = 0;
@@ -319,6 +476,11 @@ export class Fighter {
 
   applyHit(attacker, move, opts = {}) {
     this.hp = Math.max(0, this.hp - move.damage);
+    // 踏ん張り中は痛みだけ受けて技を出し切る
+    if (this.move?.armor && this.attackFrame < this.move.startupFrames + this.move.activeFrames && this.hp > 0) return "armor";
+    const air = this.y > 0 && this.state === State.HIT_STUN;
+    this.comboTaken = this.state === State.HIT_STUN ? this.comboTaken + 1 : 1;
+    this.lastHit = move.id || null;
     this.state = State.HIT_STUN;
     this.stunFrames = opts.fromCounter ? COUNTER_INTERRUPT_STUN : move.hitStunFrames;
     this.stateTimer = 0;
@@ -329,6 +491,16 @@ export class Fighter {
     this.castTrigger = false;
     if (this.y === 0) this.kbVx = attacker.facing * move.knockback * 0.28;
     else this.vy = Math.max(this.vy, 4); // 空中被弾は軽く打ち上げ
+    if (move.launch) this.vy = move.launch;
+    if (move.launch >= JUGGLE_LAUNCH) this.juggled = true;
+    if (air || this.juggled) {
+      this.juggled = true;
+      // 当て続けるほど浮きが弱まり、いつかは落ちる
+      if (air && !(move.launch >= JUGGLE_LAUNCH)) this.vy = Math.max(1, AIR_HIT_VY - this.comboTaken * 0.28);
+      if (air && move.launch >= JUGGLE_LAUNCH) this.vy = Math.max(6, move.launch - this.comboTaken * 0.35);
+      if (move.knockback) this.kbVx = attacker.facing * move.knockback * 0.16;
+    }
+    if (move.slam && this.y > 0) { this.vy = -move.slam; this.juggled = true; this.bounce = true; }
     return "hit";
   }
 

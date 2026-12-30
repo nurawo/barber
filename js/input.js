@@ -9,19 +9,62 @@ const KEYMAP = {
   KeyK: "heavy",
   KeyL: "guard",
   KeyI: "counter",
+  KeyU: "special",
+  ShiftLeft: "dash", ShiftRight: "dash",
   Escape: "pause",
   KeyF: "debug",
 };
 
-const EDGE_ACTIONS = new Set(["light", "heavy", "counter", "jump", "pause", "debug"]);
+const EDGE_ACTIONS = new Set(["light", "heavy", "counter", "jump", "special", "dash", "pause", "debug"]);
+const GAME_EDGES = new Set(["light", "heavy", "counter", "jump", "special", "dash"]);
+const DOUBLE_TAP_MS = 260;
 
 export class Input {
   constructor() {
     this.held = new Set(); // 押し続けている操作
     this.edgeQueue = []; // 今ステップで処理するエッジ
+    this.lastTap = { action: null, at: 0 }; // 二度押しダッシュ判定
     this.touchHeld = new Map(); // pointerId -> action
     this.onPause = null;
     this.onDebug = null;
+  }
+
+  press(action) {
+    this.held.add(action);
+    if (EDGE_ACTIONS.has(action)) this.edgeQueue.push(action);
+    if (action === "left" || action === "right") {
+      const now = performance.now();
+      if (this.lastTap.action === action && now - this.lastTap.at < DOUBLE_TAP_MS) {
+        this.edgeQueue.push("dash");
+        this.lastTap.action = null;
+      } else this.lastTap = { action, at: now };
+    }
+  }
+
+  // 移動パッド: 指を滑らせるだけで左右を切り替えられる
+  bindMovePad(el) {
+    let id = null;
+    const set = (dir) => {
+      const cur = el.dataset.dir || "";
+      if (cur === dir) return;
+      if (cur) this.held.delete(cur);
+      el.dataset.dir = dir;
+      if (dir) this.press(dir);
+    };
+    const track = (e) => {
+      const r = el.getBoundingClientRect();
+      const t = (e.clientX - r.left) / r.width - 0.5;
+      set(Math.abs(t) < 0.07 ? el.dataset.dir || "" : t < 0 ? "left" : "right");
+    };
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      id = e.pointerId;
+      el.setPointerCapture(id);
+      track(e);
+    });
+    el.addEventListener("pointermove", (e) => { if (e.pointerId === id) track(e); });
+    const end = (e) => { if (e.pointerId === id) { id = null; set(""); } };
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(n, end);
   }
 
   attach() {
@@ -30,8 +73,7 @@ export class Input {
       if (!action) return;
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "Space"].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
-      this.held.add(action);
-      if (EDGE_ACTIONS.has(action)) this.edgeQueue.push(action);
+      this.press(action);
     });
     window.addEventListener("keyup", (e) => {
       const action = KEYMAP[e.code];
@@ -48,8 +90,7 @@ export class Input {
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       this.touchHeld.set(e.pointerId, action);
-      this.held.add(action);
-      if (EDGE_ACTIONS.has(action)) this.edgeQueue.push(action);
+      this.press(action);
       el.classList.add("pressed");
     });
     const release = (e) => {
@@ -69,6 +110,7 @@ export class Input {
     this.held.clear();
     this.touchHeld.clear();
     this.edgeQueue.length = 0;
+    document.querySelectorAll(".move-pad").forEach((p) => { p.dataset.dir = ""; });
     document.querySelectorAll(".touch-btn.pressed").forEach((b) => b.classList.remove("pressed"));
   }
 
@@ -81,7 +123,7 @@ export class Input {
     const snap = {
       move,
       guard: this.held.has("guard"),
-      edges: edges.filter((a) => a === "light" || a === "heavy" || a === "counter" || a === "jump"),
+      edges: edges.filter((a) => GAME_EDGES.has(a)),
     };
     // UI系エッジはゲーム側で処理
     if (edges.includes("pause")) this.onPause && this.onPause();
