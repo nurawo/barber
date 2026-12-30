@@ -1,5 +1,5 @@
 import { Fighter, State } from "./fighter.js";
-import { resolveCombat, stepProjectiles, spawnProjectile, applyDamage, overlap, untouchable } from "./combat.js";
+import { resolveCombat, stepProjectiles, spawnProjectiles, applyDamage, overlap, untouchable } from "./combat.js";
 import { CHARS, CHAR_IDS } from "./data/chars.js";
 import {
   STEP,
@@ -309,7 +309,7 @@ export class Game {
     // 身体の重なり解消
     this.separate();
 
-    for (const f of this.fighters) if (f.landed) { this.audio.play(f.landed === "slam" ? "slam" : "fall"); this.renderer.fxLand?.(f, f.landed); this.renderer.shake = Math.max(this.renderer.shake || 0, f.landed === "slam" ? 10 : 4); }
+    for (const f of this.fighters) if (f.landed) { this.audio.play(f.landed === "down" ? "fall" : "slam"); this.renderer.fxLand?.(f, f.landed); this.renderer.shake = Math.max(this.renderer.shake || 0, f.landed === "down" ? 4 : 10); }
 
     // KO判定
     const [p1, p2] = this.fighters;
@@ -377,7 +377,7 @@ export class Game {
   }
 
   fire(f) {
-    this.projectiles.push(spawnProjectile(f));
+    this.projectiles.push(...spawnProjectiles(f));
     if (f.route.length) this.trackRoute(f, "special", true);
     this.audio.play(f.char.special);
     this.renderer.fxShoot?.(f);
@@ -394,8 +394,8 @@ export class Game {
         const big = ev.move.id === "counterStrike" || ev.move.id.startsWith("super") && heavy;
         const tick = ev.move.multi && !ev.move.last; // 多段の途中は短く
         this.hitStop = Math.max(this.hitStop, tick ? 3 : ev.move.hitStopFrames + (big ? 11 : heavy ? 6 : 3));
-        if (!ev.armored) this.trackRoute(ev.attacker, ev.move.id === "projectile" ? "special" : ev.move.id, ev.combo > 1);
-        this.audio.impact?.(ev.move.id, ev.attacker.charId, { combo: ev.combo, pan: (d.x - 480) / 700, last: ev.move.last, tick, foe: d.charId, type: this.renderer.typeOf?.(ev.attacker.charId, ev.move.id) });
+        if (!ev.armored) this.trackRoute(ev.attacker, ev.move.id === "projectile" || ev.move.id === "slip" ? "special" : ev.move.id, ev.combo > 1);
+        this.audio.impact?.(ev.move.id, ev.attacker.charId, { combo: ev.combo, pan: (d.x - 480) / 700, last: ev.move.last, tick, kind: ev.projectile?.kind, beat: ev.attacker.multiIndex, foe: d.charId, type: this.renderer.typeOf?.(ev.attacker.charId, ev.move.id) });
         d.flash = tick ? 2 : 6; // 多段の途中は白く光らせない
         fx.fxHit?.(ev);
         shake(heavy ? 9 : 4);
@@ -411,7 +411,7 @@ export class Game {
         this.flash = 20;
         if (fx.cinematic) { this.freeze = FREEZE_COUNTER; this.freezeActor = d; }
       } else if (ev.type === "thud") {
-        this.audio.play("land");
+        this.audio.play(ev.kind === "chagara" ? "leaves" : "patter");
         fx.fxThud?.(ev);
       } else if (ev.type === "clash" || ev.type === "reflect") {
         this.audio.play("guard");
@@ -491,7 +491,7 @@ export class Game {
     const gap = Math.abs(b.x - a.x);
     if (gap > MAX_SEPARATION) {
       const over = gap - MAX_SEPARATION, s = Math.sign(b.x - a.x);
-      const wa = mover ? +(mover === a) : a.state === State.IDLE ? 0 : b.state === State.IDLE ? 1 : 0.5;
+      const wa = a.sweep ? 1 : b.sweep ? 0 : mover ? +(mover === a) : a.state === State.IDLE ? 0 : b.state === State.IDLE ? 1 : 0.5;
       a.x += s * over * wa;
       b.x -= s * over * (1 - wa);
     }

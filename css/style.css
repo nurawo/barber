@@ -63,6 +63,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #stopbar i { display: block; height: 100%; background: var(--gold); transform-origin: left; }
 #stoplabel { position: absolute; top: 19px; left: 0; right: 0; text-align: center; transform: skewX(24deg); font: 400 19px/1.3 var(--disp); color: var(--gold); -webkit-text-stroke: 6px var(--ink); paint-order: stroke fill; }
 
+/* ---- 新聞紙 ---- */
+#paper { position: fixed; z-index: 3; left: 50%; top: 45%; width: min(78vw, 760px); height: min(56vh, 520px); padding: 22px 26px; background: #ece6d6; color: #2b2830; box-shadow: 0 10px 0 rgba(26, 18, 32, .5); pointer-events: none; opacity: 0; transform: translate(-50%, -50%) rotate(14deg) scale(.4); transition: opacity .16s, transform .16s; clip-path: polygon(2% 3%, 34% 0, 66% 3%, 98% 1%, 100% 40%, 97% 70%, 99% 98%, 60% 96%, 30% 100%, 1% 97%, 3% 60%, 0 30%); }
+#paper.on { opacity: .95; transform: translate(-50%, -50%) rotate(-5deg) scale(1); }
+#paper b { display: block; font: 400 clamp(30px, 6vw, 58px)/1.1 var(--disp); border-bottom: 4px solid #2b2830; padding-bottom: 8px; } #paper span { display: block; font: 400 clamp(17px, 2.8vw, 28px)/1.4 var(--disp); margin: 10px 0; }
+#paper p { height: 60%; background: repeating-linear-gradient(#2b283055 0 6px, transparent 6px 15px); -webkit-mask: repeating-linear-gradient(90deg, #000 0 46%, transparent 46% 50%); mask: repeating-linear-gradient(90deg, #000 0 46%, transparent 46% 50%); }
+
 /* ---- 題字 ---- */
 #banner, #ko { position: fixed; z-index: 6; left: 0; right: 0; top: 36%; text-align: center; pointer-events: none; opacity: 0; font: 400 clamp(58px, 13vw, 132px)/1 var(--disp); -webkit-text-stroke: clamp(12px, 2vw, 22px) var(--ink); paint-order: stroke fill; }
 #banner.on, #ko.on { opacity: 1; animation: slam .28s cubic-bezier(.2, 1.4, .4, 1); }

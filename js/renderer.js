@@ -17,17 +17,19 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const TRAIL_COLOR = { akemi: "#ffc2d8", toki: "#ff9db8", baba: "#e8f7ff", hachi: "#dcffc8", tsuru: "#ffe08a" };
 // 描き文字: 動きの型ごと。使い手だけの文字があればそちらを優先
 const WORDS = {
-  palm: ["パシッ", "ペシッ"], palmR: ["ペシッ", "ピシャッ"], backhand: ["バシィッ"], upslash: ["シャッ"], overhead: ["ズドン！"], roundhouse: ["ズバァン！"], kickF: ["ドカッ"], airkick: ["ベチィン"], airslash: ["ザシュッ"], airUp: ["カッ"], smash: ["ドゴォン！"],
+  palm: ["パシッ", "ペシッ"], palmR: ["ペシッ", "ピシャッ"], pinch: ["ピンッ"], stone: ["ズシッ…！"], lift: ["どっこい！"], slide: ["スィーッ！"], backhand: ["バシィッ"], upslash: ["シャッ"], overhead: ["ズドン！"], roundhouse: ["ズバァン！"], kickF: ["ドカッ"], airkick: ["ベチィン"], airslash: ["ザシュッ"], airUp: ["カッ"], smash: ["ドゴォン！"],
   hip: ["ボヨン！"], headbutt: ["ゴチンッ！"], whirl: ["バシ"], stomp: ["ズシン！"], thrust: ["トスッ"], tackle: ["ドンッ"], kickUp: ["スパァン！"], flurry: ["ペチ"], spin: ["ブォン！"],
 };
 const OWN_WORDS = {
   akemi: { spin: ["カァン！"], overhead: ["クワァン！"], backhand: ["コンッ"], smash: ["グワァン！"], upslash: ["カーン！"] },
-  baba: { overhead: ["ジャキン！"], upslash: ["シャキッ"], spin: ["チョキン！"], thrust: ["ザクッ"], projectile: ["チョキッ"], whirl: ["チョキ"] },
-  hachi: { overhead: ["ボッコン！"], backhand: ["ボコッ"], upslash: ["ドゴッ"], projectile: ["ゴロン！"], smash: ["ボグシャッ！"] },
-  tsuru: { backhand: ["コツン"], spin: ["ポカン！"], thrust: ["ツン！"], projectile: ["ヒュゥ…"], upslash: ["カコン"] },
-  toki: { projectile: ["ボフッ"] },
+  baba: { overhead: ["ジャキン！"], upslash: ["シャキッ"], spin: ["チョキン！"], thrust: ["ザクッ"], whirl: ["チョキ"] },
+  hachi: { overhead: ["ボッコン！"], backhand: ["ボコッ"], upslash: ["ドゴッ"], smash: ["ボグシャッ！"] },
+  tsuru: { backhand: ["コツン"], spin: ["ポカン！"], thrust: ["ツン！"], upslash: ["カコン"] },
 };
-const SPECIAL_WORDS = { counterStrike: ["チョッキン！！"], timeBurst: ["ドッスン！！"], superQuake: ["ズズゥン！！"], superVanish: ["トンッ！！"] };
+const SHOT_WORDS = { ume: ["すっぱぁ！"], shiitake: ["ポコッ"], chagara: ["バサッ"], mame: ["パラッ"], shinbun: ["クシャッ"] };
+const SEASON = [["さ！", "#fff6e6"], ["し！", "#e6f4ff"], ["す！", "#f6ffd0"], ["せ！", "#e8a86a"]]; // 砂糖・塩・酢・醤油
+const STATUS = { sour: ["すっぱい", "#ff9ab0"], heavy: ["重い", "#d9b98a"], blind: ["見えん", "#ece6d6"] };
+const SPECIAL_WORDS = { slip: ["つるんっ！"], counterStrike: ["チョッキン！！"], timeBurst: ["ドッスン！！"], superQuake: ["ズズゥン！！"], superVanish: ["トンッ！！"] };
 
 export class Renderer {
   constructor(canvas) {
@@ -119,13 +121,16 @@ export class Renderer {
     const { attacker: a, defender: d, move } = ev, heavy = ev.type === "hitHeavy", dir = Math.sign(d.x - a.x) || a.facing;
     const p = this.hitPoint(d, ["upslash", "kickUp"].includes(this.typeOf(a.charId, move.id)) ? 0.95 : 0.76), power = move.id === "counterStrike" || move.id === "timeBurst" || (move.id.startsWith("super") && heavy) ? 2.4 : heavy ? 1.7 : 0.8;
     this.fx.impact(p, power, dir);
-    const type = this.typeOf(a.charId, move.id), txt = move.last ? "ドッカァン！" : pick(SPECIAL_WORDS[move.id] || OWN_WORDS[a.charId]?.[type] || WORDS[type] || ["バシッ"]);
+    const type = this.typeOf(a.charId, move.id), beat = move.id === "superRush" && !move.last ? SEASON[a.multiIndex >> 1] : null, txt = move.last ? (move.id === "superRush" ? "味噌は最後！！" : "ドッカァン！") : beat ? beat[0] : pick(SHOT_WORDS[ev.projectile && move.id === "projectile" ? ev.projectile.kind : ""] || SPECIAL_WORDS[move.id] || OWN_WORDS[a.charId]?.[type] || WORDS[type] || ["バシッ"]);
     if (ev.armored) this.fx.word("効かぬ", p.clone().add(new THREE.Vector3(0, 0.7, 0)), { size: 0.6, color: "#d8f0c0" });
+    else if (beat) { if (a.multiIndex % 2 === 0) this.fx.word(beat[0], p.clone().add(new THREE.Vector3(-dir * 0.5 + (a.multiIndex >> 1) * 0.3 * dir, 0.6 + (a.multiIndex >> 1) * 0.08, 0)), { size: 0.72, color: beat[1], life: 0.42 }); }
+    else if (ev.projectile?.kind === "mame" && ev.projectile.n % 2) { /* 豆は1粒おきに */ }
     else if (heavy || Math.random() < 0.6) this.fx.word(txt, p.clone().add(new THREE.Vector3(-dir * 0.35, heavy ? 0.62 : 0.55, 0)), { size: heavy ? 0.62 + power * 0.1 : 0.5, color: heavy ? "#ff5a2c" : "#ffcf3f", life: heavy ? 0.85 : 0.5 });
     const F = this.fxState;
     F.radial = Math.max(F.radial, heavy ? 0.075 : 0.015);
     if (heavy) { if (power > 2) F.impact = 0.034; F.lines = Math.max(F.lines, 0.6); this.stage.cheer(0.75); }
     F.punch = Math.max(F.punch, heavy ? 1 : move.id === "light2" ? 0.5 : 0.28); F.punchDir = dir;
+    if (move.id === "superRush" && move.last) this.fx.miso(p, dir);
     this.focus(p);
   }
   fxGuard(ev) { const d = ev.defender; this.fx.guard(this.hitPoint(d, 0.78).add(new THREE.Vector3(d.facing * 0.32, 0, 0.1)), d.facing); if (Math.random() < 0.5) this.fx.word("ガキン", this.hitPoint(d, 1.15), { size: 0.55, color: "#7cc4ff", life: 0.45 }); }
@@ -137,14 +142,15 @@ export class Renderer {
   fxSuper(f) {
     const F = this.fxState; F.flash = 0.35; F.lines = 1; this.focus(toWorld(f.x, f.feetY - 80));
     this.fx.ring(this.hitPoint(f, 0.6), 3.2, f.char.accent, 0.55); this.stage.cheer(1);
-    if (f.char.knowl === "vanish") this.puff(f, 10);
+    
   }
   puff(f, n = 7) { const p = toWorld(f.x, f.feetY - 50); this.fx.spark(p, n, 1.4, "#c7a6ff", 0, -2); this.fx.dust(new THREE.Vector3(p.x, p.y, 0.2), 4); }
   fxNamed(f) { const p = toWorld(f.x, f.feetY - 110); this.fx.ring(p, 1.8, f.char.accent, 0.4); this.stage.cheer(0.9); this.namedAt = this.time; }
-  fxLand(f, kind) { const p = new THREE.Vector3(wx(f.x), 0.1, 0); this.fx.dust(p, kind === "slam" ? 10 : 6); if (kind === "slam") { this.fx.ring(p.clone().setY(0.05), 3.2, "#ffd98a", 0.35, true); this.fx.word("ドゴン！", p.clone().setY(0.9), { size: 0.75, color: "#ff8a3c" }); } }
+  fxLand(f, kind) { const p = new THREE.Vector3(wx(f.x), 0.1, 0); this.fx.dust(p, kind === "slam" ? 10 : 6); if (kind === "wall") { this.fx.word("ドンッ！", p.clone().setY(1.1), { size: 0.8, color: "#9fe8c0" }); this.fx.ring(p.clone().setY(0.8), 2.4, "#9fe8c0", 0.35); } if (kind === "slam") { this.fx.ring(p.clone().setY(0.05), 3.2, "#ffd98a", 0.35, true); this.fx.word("ドゴン！", p.clone().setY(0.9), { size: 0.75, color: "#ff8a3c" }); } }
+  fxShout(f, text) { this.fx.word(text, toWorld(f.x, f.feetY - 118, 0.2), { size: 0.62, color: "#ffcf3f", life: 0.8, tilt: 0.06 }); }
   fxThud(ev) { this.fx.dust(new THREE.Vector3(wx(ev.x), 0.1, 0.1), 4); }
   fxClash(ev) { const p = toWorld(ev.x, ev.y, 0.2); this.fx.impact(p, 0.9, 0); this.fx.word("キィン", p.clone().add(new THREE.Vector3(0, 0.6, 0)), { size: 0.7, color: "#bfe6ff" }); }
-  fxShoot(f) { this.fx.ring(toWorld(f.x + f.facing * 46, f.feetY - 66), 0.8, "#fff0c0", 0.2); }
+  fxShoot(f) { if (f.char.special === "mame") this.fxShout(f, "鬼は外！"); this.fx.ring(toWorld(f.x + f.facing * 46, f.feetY - 66), 0.8, "#fff0c0", 0.2); }
   fxStop(owner) {
     const F = this.fxState; F.stop = 1; F.r = 0; F.rT = 2.6; F.flash = 0.35; this.stopOwner = owner;
     this.focus(toWorld(owner.x, owner.feetY - 60)); this.stage.cheer(0.2);
@@ -217,7 +223,9 @@ export class Renderer {
     if (hold && f.state === State.HIT_STUN) x += (game.hitStop % 2 ? 1 : -1) * 0.012 * Math.min(6, game.hitStop); // 細かい震えを減衰させる
     // つるの瞬間移動: 途中だけ姿が消える
     const gone = f.state === State.VANISH && f.stateTimer > 4 && f.stateTimer < WARP_FRAMES - 4 && game.freeze === 0;
-    if (gone !== !!v.gone) { v.gone = gone; this.puff(f); if (!gone) c.resetSoft(); }
+    if (f.state === State.VANISH && v.vanX === undefined && game.freeze === 0) { v.vanX = wx(f.x); if (f.vanishTo === "behind") this.fx.ghosts(c, [[0, "#ff8a3c", 0.75]]); }
+    if (gone !== !!v.gone) { v.gone = gone; if (f.vanishTo !== "behind") this.puff(f); if (!gone) { c.resetSoft(); v.arrive = f.vanishTo === "behind"; } }
+    if (f.state !== State.VANISH) v.vanX = undefined;
     c.setVisible(!gone);
     v.stepT += dt;
     // 足音
@@ -246,7 +254,26 @@ export class Renderer {
     const parry = f.counterWindowActive, sh = c.shared;
     sh.uFlashColor.value.set(parry || f.state === State.CAST ? "#ffcf5a" : "#fff6e6");
     sh.uFlash.value = f.flash > 3 ? 0.8 : parry ? 0.35 + 0.2 * Math.sin(this.time * 40) : f.state === State.CAST ? 0.12 + 0.1 * Math.sin(this.time * 20) : 0;
+    // 背後へ現れた瞬間、来た道に夕焼け色の残像を並べる
+    if (v.arrive && !gone) { v.arrive = false; const to = wx(f.x), back = (v.vanX ?? to) - to; this.fx.ghosts(c, [[back * 0.24, "#ffb347", 0.5], [back * 0.5, "#ff7a45", 0.6], [back * 0.76, "#d8456a", 0.7]]); }
+    if (f.moveId === "rush" && f.char.wisdom.includes("燕") && dt > 0 && f.attackFrame > 6 && f.attackFrame < 20 && f.attackFrame % 4 === 0 && v.sw !== f.attackFrame) { v.sw = f.attackFrame; this.fx.ghosts(c, [[-f.facing * 0.1, ["#ff7a45", "#ffb347", "#d8456a"][(f.attackFrame / 4) % 3 | 0], 0.32]]); }
+    this.props(game, f, i, c);
     this.motionFx(game, f, i, c, v, dt);
+  }
+
+  // 使う瞬間だけの道具、蚊帳、頭上の札
+  props(game, f, i, c) {
+    const type = f.moveId && moveType(f.charId, f.moveId), held = this.fx.held[i], fight = game.mode === "fight" || game.mode === "end";
+    for (const [k, o] of Object.entries(held)) o.visible = fight && type === k && c.group.visible && f.attackFrame < f.move.startupFrames + f.move.activeFrames + 16;
+    const L = c.bonePos("handL"), R = c.bonePos("handR");
+    if (held.stone.visible) held.stone.position.copy(L).add(R).multiplyScalar(0.5).add(new THREE.Vector3(f.facing * 0.1, 0.02, 0));
+    if (held.lift.visible) held.lift.position.copy(L).add(R).multiplyScalar(0.5).add(new THREE.Vector3(f.facing * 0.06, 0.12, 0));
+    if (held.pinch.visible) { const S2 = f.facing < 0 ? "R" : "L", h = c.bonePos("hand" + S2), e = c.bonePos("fore" + S2); held.pinch.position.copy(h); held.pinch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), h.clone().sub(e).normalize()); }
+    if (c.props.weapon) c.props.weapon.visible = !(held.lift.visible || held.stone.visible || type === "slide");
+    this.fx.net(i, fight && f.char.knowl === "parry" && [State.GUARD, State.GUARD_STUN, State.COUNTER].includes(f.state) && (f.state !== State.COUNTER || f.counterPhase < 20) ? 1 : 0, c.group.position.x, c.group.position.y, f.facing);
+    const pickled = game.stopFrames > 0 && game.stopOwner !== f, st = f.status && STATUS[f.status.kind];
+    const head = c.bonePos("head").add(new THREE.Vector3(0, 0.52, 0.3));
+    if (fight && pickled) this.fx.tag(i, "漬かり中", "#d8cfae", head); else if (fight && st && f.state !== State.KO) this.fx.tag(i, st[0], st[1], head); else this.fx.tag(i, null);
   }
 
   // 振りの速い区間だけ、コマの間も細かく補って軌跡を描く
@@ -272,8 +299,9 @@ export class Renderer {
     if (f.attackId !== v.attackId || !f.move) { v.attackId = f.attackId; v.swung = false; }
     const pan = (wx(f.x) - this.cam.t.x) / 6, slow = f.move && f.move.startupFrames > 10, type = f.moveId && moveType(f.charId, f.moveId);
     if (f.move && !v.swung && f.attackFrame >= f.move.startupFrames - (slow ? 5 : 4) && f.moveId !== "special") { v.swung = true; this.audio?.swing(type, f.charId, pan); }
-    if ((type === "overhead" || type === "stomp" || type === "tackle") && f.attackFrame === f.move.startupFrames + 1 && v.stomp !== f.attackId) { v.stomp = f.attackId; this.fx.dust(at.clone().setY(0.1).add(new THREE.Vector3(d * 0.7, 0, 0)), 5); this.shake = Math.max(this.shake, 3.5); if (f.moveId === "superQuake") { this.audio?.play("quake"); this.shake = 14; this.fx.quake(at.x, d); } }
+    if ((type === "overhead" || type === "stomp" || type === "tackle" || type === "stone") && f.attackFrame === f.move.startupFrames + 1 && v.stomp !== f.attackId) { v.stomp = f.attackId; this.fx.dust(at.clone().setY(0.1).add(new THREE.Vector3(d * 0.7, 0, 0)), 5); this.shake = Math.max(this.shake, 3.5); if (f.moveId === "superQuake") { this.audio?.play("quake"); this.shake = 14; this.fx.quake(at.x, d); this.fx.beans(at.x + d * 0.6, 22, 1.15); } else if (f.charId === "hachi") this.fx.beans(at.x + d * 0.5, 8, 0.7); }
     if (f.state !== v.state) {
+      if (f.state === State.GUARD && f.char.knowl === "parry") this.audio?.play("net");
       if (f.state === State.VANISH) this.audio?.play("vanish");
       if ([State.LAND, State.DASH, State.BACKDASH].includes(f.state)) this.fx.dust(at.clone().setY(0.1), 4, f.state === State.DASH ? -d : 0);
       if (f.state === State.LAND) { c.squashV -= 4.2; this.audio?.play("land"); }

@@ -2,6 +2,8 @@
 // offsetX は「向いている側の身体前端」基準。
 //   lunge … 踏み込み(px)            launch … 当てた相手を浮かせる初速
 //   multi … 発生から数えて再び当たるフレーム  slam … 空中の相手を叩き落とす
+//   creep … 出始めからじわじわ進む    low … 体を低くして上の攻撃をくぐる
+//   sweep … 当てた相手を画面端まで流す
 //   armor … 発生まで怯まない          lastLaunch … 最後の1発だけ浮かせる
 import { CHARS } from "./chars.js";
 
@@ -10,6 +12,9 @@ const mv = (id, name, [s, a, r], damage, [hs, gs, stop], knockback, [y, w, h], e
   id, name, startupFrames: s, activeFrames: a, recoveryFrames: r, damage, hitStunFrames: hs, guardStunFrames: gs, hitStopFrames: stop, knockback,
   lunge: 0, launch: 0, hitbox: w ? { offsetX: BODY_FRONT, offsetY: y, width: w, height: h } : null, ...extra,
 });
+
+// 「さ・し・す・せ」は2拍ずつ、少し溜めて最後に「そ(味噌)」
+export const RUSH_BEATS = [0, 4, 10, 14, 20, 24, 30, 34, 46];
 
 export const MOVES = Object.fromEntries([
   // 地上の基本技と連携
@@ -28,7 +33,7 @@ export const MOVES = Object.fromEntries([
   mv("airHeavy", "叩き落とし", [8, 8, 26], 13, [34, 16, 6], 34, [-118, 96, 120], { slam: 15 }),
   // 知恵袋から出る技
   mv("counterStrike", "知恵袋の返し", [4, 3, 18], 24, [34, 14, 4], 62, [-78, 125, 44], { lunge: 46, launch: 9.6 }),
-  mv("superRush", "おかわり連打", [8, 46, 22], 3, [26, 9, 2], 3, [-100, 112, 92], { lunge: 118, multi: [5, 10, 15, 20, 25, 30, 35, 42], lastLaunch: 12, lastKnockback: 74, lastDamage: 12 }),
+  mv("superRush", "さしすせそ", [8, 51, 22], 3, [26, 9, 2], 3, [-100, 112, 92], { lunge: 118, multi: RUSH_BEATS.slice(1), lastLaunch: 12, lastKnockback: 74, lastDamage: 12 }),
   mv("superQuake", "大地の一撃", [24, 7, 38], 28, [36, 26, 9], 40, [-34, 330, 34], { launch: 13.6, armor: true }),
   mv("superVanish", "背後の一突き", [7, 5, 24], 27, [36, 16, 7], 70, [-92, 104, 76], { lunge: 24, launch: 10.8 }),
   // 飛び道具を出す動作(本体に攻撃判定はない)
@@ -37,14 +42,16 @@ export const MOVES = Object.fromEntries([
 
 // 飛び道具。speed=px/秒
 const shot = (o) => ({ id: "projectile", name: "飛び道具", damage: 11, hitStunFrames: 22, guardStunFrames: 14, hitStopFrames: 4, knockback: 34, launch: 0, width: 40, height: 34, speed: 430, ...o });
+//   arc=[初速, 重力] … 山なり    status=[種類, フレーム] … 当たった相手の状態    min/max … CPUが使う間合い
 export const PROJECTILES = {
-  scissors: shot({}),
-  yarn: shot({ speed: 390, bounce: true }), // 弾みながら進む
-  tray: shot({ damage: 9, speed: 520, back: 330, height: 30 }), // 一定距離で戻ってくる
-  daikon: shot({ damage: 13, speed: 330, lob: 9.5, launch: 9, width: 50, height: 46, hitStopFrames: 6 }), // 山なり
-  soul: shot({ damage: 10, speed: 205, seek: 1.5, life: 190, hitStunFrames: 30, width: 44, height: 44 }), // ゆっくり追ってくる
+  ume: shot({ damage: 8, speed: 470, arc: [2.2, 0.12], status: ["sour", 60], width: 30, height: 30, min: 170, max: 430 }),
+  shiitake: shot({ damage: 11, speed: 390, bounce: true, status: ["heavy", 150], min: 170, max: 480 }),
+  chagara: shot({ damage: 5, speed: 300, arc: [4.6, 0.42], width: 46, patch: 170, knockback: 12, hitStunFrames: 18, min: 120, max: 260 }), // 地面に落ちると滑る床になる
+  mame: shot({ damage: 3, speed: 380, arc: [3, 0.3], scatter: 5, width: 20, height: 20, hitStunFrames: 16, guardStunFrames: 8, hitStopFrames: 0, knockback: 9, min: 110, max: 300 }),
+  shinbun: shot({ damage: 8, speed: 360, arc: [4.4, 0.24], status: ["blind", 55], width: 36, height: 36, min: 150, max: 380 }),
 };
-export const PROJECTILE = PROJECTILES.scissors;
+// 茶殻を踏んだとき
+export const SLIP = shot({ id: "slip", damage: 4, knockback: 22, launch: 9.2, hitStunFrames: 24, hitStopFrames: 1 });
 
 // 当てたときに出せる次の技。F=相手側、B=反対側を押しながら
 export const CHAINS = {
@@ -76,7 +83,10 @@ export function movesOf(id) {
       lastDamage: m.lastDamage && Math.round(m.lastDamage * c.power),
       hitStunFrames: m.hitStunFrames + (c.startup > 0 && !own ? c.startup + 1 : 0), // 出の遅い者も連携がつながるように
       hitbox: m.hitbox && { ...m.hitbox, width: Math.round(m.hitbox.width * c.reach) },
+      ...c.tweak?.[k],
     };
   }
+  // 燕の滑り込みは足元を薙ぐ
+  for (const m of Object.values(out)) if (m.low) m.hitbox = { ...m.hitbox, offsetY: -50, height: 46 };
   return (table[id] = out);
 }

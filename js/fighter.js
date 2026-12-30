@@ -8,6 +8,7 @@ import {
   ARENA_LEFT,
   ARENA_RIGHT,
   MOVE_SPEED,
+  MAX_SEPARATION,
   JUMP_VY,
   GRAVITY,
   LAND_FRAMES,
@@ -89,6 +90,9 @@ export class Fighter {
     this.bounce = false; // 叩きつけられた(一度弾む)
     this.chase = false; // 打ち上げた相手を追うジャンプ
     this.hangUsed = 0;
+    this.status = null; // {kind, t} sour=鈍い heavy=重い blind=見えない
+    this.sweep = 0; // 受け流されて流されている向き
+    this.sweepT = 0;
     this.route = []; // 当てた技の並び(名前つきコンボの判定)
     this.landed = null; // 描画用: このステップで叩きつけられた
     this.lastHit = null; // 描画用: 直前に受けた技
@@ -119,6 +123,7 @@ export class Fighter {
 
   get hurtRect() {
     const b = this.bodyRect;
+    if (this.move?.low && this.attackFrame > 3 && this.attackFrame < this.move.startupFrames + this.move.activeFrames + 4) return { x: b.x + 5, y: this.feetY - 42, w: b.w - 10, h: 42 };
     return { x: b.x + 5, y: b.y + 6, w: b.w - 10, h: b.h - 6 };
   }
 
@@ -144,6 +149,11 @@ export class Fighter {
     return this.attackFrame >= m.startupFrames && this.attackFrame < m.startupFrames + m.activeFrames;
   }
 
+  // 状態異常による動きの重さ
+  get pace() {
+    return this.status?.kind === "sour" ? 0.35 : this.status?.kind === "heavy" ? 0.55 : 1;
+  }
+
   canKnowL() {
     return this.gauge >= GAUGE_MAX;
   }
@@ -164,6 +174,8 @@ export class Fighter {
     this.landed = null;
     this.superTrigger = false;
     if (this.cooldown > 0) this.cooldown--;
+    if (this.status && --this.status.t <= 0) this.status = null;
+    if (this.sweep) this.stepSweep(opponent);
     if (this.state !== State.HIT_STUN) { this.comboTaken = 0; this.juggled = false; }
     if (opponent.state !== State.HIT_STUN && !this.connected) this.route.length = 0;
     if (this.y === 0 && this.vy <= 0) { this.chase = false; this.hangUsed = 0; }
@@ -237,13 +249,13 @@ export class Fighter {
         } else if (jumpEdge) {
           this.state = State.JUMP;
           this.stateTimer = 0;
-          this.vy = JUMP_VY;
-        } else if (edges.includes("dash") && input.move !== 0) {
+          this.vy = JUMP_VY * (this.pace < 1 ? 0.82 : 1);
+        } else if (edges.includes("dash") && input.move !== 0 && this.pace === 1) {
           this.startDash(input.move);
         } else if (input.move !== 0) {
           this.state = State.WALK;
           this.walkDir = input.move * this.facing;
-          this.x += input.move * MOVE_SPEED * this.char.speed * STEP;
+          this.x += input.move * MOVE_SPEED * this.char.speed * this.pace * STEP;
         }
         break;
       }
@@ -295,7 +307,7 @@ export class Fighter {
         this.attackFrame++;
         // 溜めの後半から命中の瞬間までに踏み込む
         if (this.move.lunge && this.y === 0) {
-          const from = Math.floor(this.move.startupFrames * 0.55), to = this.move.startupFrames;
+          const from = this.move.creep ? 3 : Math.floor(this.move.startupFrames * 0.55), to = this.move.startupFrames;
           if (this.attackFrame > from && this.attackFrame <= to) this.x += (this.facing * this.move.lunge) / (to - from);
         }
         if (this.moveId === "special" && this.attackFrame === this.move.startupFrames) this.fireTrigger = true;
@@ -313,8 +325,9 @@ export class Fighter {
             const next = routes[this.buffer];
             this.buffer = null;
             if (next === "jump") {
+              const launched = this.move.launch;
               this.move = null; this.moveId = null; this.connected = false;
-              this.state = State.JUMP; this.stateTimer = 0; this.vy = JUMP_VY; this.chase = true;
+              this.state = State.JUMP; this.stateTimer = 0; this.vy = JUMP_VY * (launched > 16 ? 1.16 : 1); this.chase = true;
               break;
             }
             if (next === "super") { if (this.canKnowL()) { this.useKnowL(); this.startSuper(opponent, true); break; } }
@@ -398,6 +411,18 @@ export class Fighter {
     }
 
     this.x = Math.max(ARENA_LEFT + BODY_W / 2, Math.min(ARENA_RIGHT - BODY_W / 2, this.x));
+  }
+
+  // 受け流した勢いで、低く浮いたまま画面端まで流される
+  stepSweep(opponent) {
+    this.sweepT++;
+    this.x += this.sweep * 15;
+    this.vy = this.y > 26 ? 0.2 : 1.6;
+    const wall = this.x <= ARENA_LEFT + BODY_W / 2 + 1 || this.x >= ARENA_RIGHT - BODY_W / 2 - 1;
+    if (this.state !== State.HIT_STUN || wall || Math.abs(this.x - opponent.x) >= MAX_SEPARATION - 8 || this.sweepT > 50) {
+      this.sweep = 0;
+      this.landed = "wall";
+    }
   }
 
   // 方向つきの入力名。F=相手側、B=反対側
@@ -500,6 +525,7 @@ export class Fighter {
       if (air && move.launch >= JUGGLE_LAUNCH) this.vy = Math.max(6, move.launch - this.comboTaken * 0.35);
       if (move.knockback) this.kbVx = attacker.facing * move.knockback * 0.16;
     }
+    if (move.sweep) { this.sweep = attacker.facing; this.sweepT = 0; this.juggled = true; this.kbVx = 0; }
     if (move.slam && this.y > 0) { this.vy = -move.slam; this.juggled = true; this.bounce = true; }
     return "hit";
   }
